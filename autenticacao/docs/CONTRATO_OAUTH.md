@@ -68,6 +68,29 @@ Tentativas durante o bloqueio não prorrogam seu prazo. O login bem-sucedido
 limpa o histórico. A decisão não altera o status cadastral em Perfis.
 Aplicar a migração de Auth uma vez antes de atualizar as instâncias.
 
+### Recuperação de senha
+
+1. `POST /v1/senha/esqueci` recebe `{"email": "..."}` e responde sempre `202`
+   com a mesma mensagem, exista ou não o e-mail. Se houver credencial, o Auth
+   cria um token aleatório de uso único, guarda só o hash SHA-256 e envia por
+   e-mail o link `SENHA_RECUPERACAO_URL#token=<token>`. O token vai no
+   fragmento para não chegar ao servidor do frontend. O link vale
+   `SENHA_RECUPERACAO_MINUTOS` (30 por padrão); um link novo invalida os
+   anteriores, e cada conta tem até 3 pedidos a cada 15 minutos. O e-mail sai
+   depois da resposta, para o tempo de resposta não revelar se a conta existe.
+2. `POST /v1/senha/redefinir` recebe `{"token": "...", "senha": "..."}` (senha
+   com 6 a 30 caracteres, como no cadastro). Com link válido, troca o hash da
+   senha, marca o link como usado, invalida os demais pedidos abertos, limpa o
+   bloqueio por tentativas, revoga todas as sessões de refresh e apaga códigos
+   de autorização pendentes da conta. Responde `204`. Link desconhecido, usado,
+   vencido ou de conta excluída recebe `400` com
+   `{"detail": "Link de redefinição inválido ou expirado"}`.
+
+A redefinição não muda o status cadastral: conta pendente ou suspensa
+continua sem receber tokens. O e-mail é enviado por SMTP (`SMTP_*`); sem
+`SMTP_HOST`, o pedido é registrado, mas nada é enviado. Excluir a conta apaga
+os pedidos de redefinição dela. RabbitMQ não participa do fluxo.
+
 ### Serviço para serviço
 
 Client Credentials usa `client_secret_basic`, `resource` como URI absoluta (RFC 8707) e `scope` com escopos separados por espaço em `POST /v1/oauth/tokens`. Erros incluem `error` OAuth estável e a mensagem comum em português. O Auth armazena somente hash Argon2id de credenciais individuais. Antes de emitir, consulta a política autoritativa de audiência/escopos no RBAC. O grant fica desativado por padrão até o aceite dos consumidores e do RBAC; quando habilitado, é publicado nos metadados.
@@ -84,6 +107,8 @@ Clientes são provisionados em operação administrativa local; o segredo aparec
 | `POST /v1/oauth/entrar` | Recebe e-mail, senha e o desafio PKCE, da tela de login do frontend ou da página do Auth, e responde `303` com `code` e `state`; não é um grant OAuth de senha. |
 | `POST /v1/oauth/tokens` | Trocar código, renovar via refresh token ou, quando habilitado, emitir token M2M via Client Credentials. |
 | `POST /v1/oauth/revogar` | Revogar a família de sessão pelo refresh token; resposta não revela se o token existe. |
+| `POST /v1/senha/esqueci` | Pede um link de redefinição de senha; responde sempre `202` com a mesma mensagem. |
+| `POST /v1/senha/redefinir` | Define a nova senha com o token do link e revoga as sessões da conta; `204` ou `400`. |
 | `POST /v1/oauth/introspeccao` | Consulta autenticada por serviço confiável (Autorização/RBAC) para confirmar `active`, `sub`, `jti` e `role`, inclusive estado de revogação. |
 | `POST /v1/tokens/validar` (Autorização/RBAC) | Recebe o access token em `Authorization: Bearer`, confirma a sessão online no Auth e devolve o papel atualmente associado no RBAC e as permissões desse papel (`permissoes`). |
 | `POST /v1/autorizacao/verificar` (Autorização/RBAC) | Com o mesmo token e `{"permissao": "recurso:acao"}`, responde `200` se o papel atual tem a permissão ou `403` se não tem. |

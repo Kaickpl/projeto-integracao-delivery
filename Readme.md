@@ -48,6 +48,7 @@ Este fluxo está **desativado por padrão** com `OAUTH_CLIENT_CREDENTIALS_ENABLE
 | Auth | `POST /v1/oauth/entrar` | Recebe e-mail, senha e desafio PKCE da tela do frontend ou da página do Auth; responde `303` com `code` |
 | Auth | `POST /v1/oauth/tokens` | Troca código, renova sessão ou, se habilitado, emite token M2M |
 | Auth | `POST /v1/oauth/revogar` | Revoga uma sessão de usuário |
+| Auth | `POST /v1/senha/esqueci`, `POST /v1/senha/redefinir` | Envia um link de redefinição por e-mail e troca a senha com ele, revogando as sessões |
 | Auth | `GET /.well-known/jwks.json` | Publica as chaves para validar assinaturas JWT |
 | Perfis | `GET /v1/perfis/{id}` | Devolve `id`, `nome` e `email` a um serviço M2M autorizado com `perfis:ler` |
 | Perfis | `POST /clientes`, `/lojas`, `/entregadores` | Cria perfil com provisionamento recuperável; exige `Idempotency-Key` UUID |
@@ -93,6 +94,8 @@ docker compose run --rm perfis python -m src.criar_admin_inicial --nome "Nome do
 ```
 
 Os demais administradores são criados por `POST /admin/admins`, com o token desse ADMIN.
+
+Os e-mails do Auth, como o link de recuperação de senha, chegam em desenvolvimento ao Mailpit: abra <http://localhost:8025>. Para isso, o `autenticacao/.env` precisa das variáveis `SMTP_*` do `.env.example`.
 
 Swagger/OpenAPI:
 

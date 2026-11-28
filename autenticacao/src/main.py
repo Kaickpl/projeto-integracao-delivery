@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from src.core.config import Settings
 from src.core.tokens import documento_jwks
 from src.modules.oauth.router import router as oauth_router
+from src.modules.recuperacao_senha.router import router as recuperacao_senha_router
 
 app = FastAPI()
 origens = [
@@ -21,6 +22,7 @@ app.add_middleware(
     allow_credentials=False,
 )
 app.include_router(oauth_router)
+app.include_router(recuperacao_senha_router)
 
 
 @app.exception_handler(RequestValidationError)

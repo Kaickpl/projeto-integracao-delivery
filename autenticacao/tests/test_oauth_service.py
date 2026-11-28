@@ -136,7 +136,10 @@ def test_troca_codigo_valida_pkce_e_emite_tokens(monkeypatch):
         expira_em=datetime.now(timezone.utc) + timedelta(minutes=1), usado_em=None,
     )
     monkeypatch.setattr(service, "Settings", lambda: SimpleNamespace(
-        OAUTH_CLIENT_ID="app", OAUTH_REDIRECT_URI="https://app.test/callback", JWT_AUDIENCE="api"
+        OAUTH_CLIENT_ID="app",
+        OAUTH_REDIRECT_URI="https://app.test/callback",
+        oauth_redirect_uris_permitidos={"https://app.test/callback"},
+        JWT_AUDIENCE="api",
     ))
     monkeypatch.setattr(service, "obter_status_e_papel", lambda *_: ("ATIVO", "LOJA"))
     monkeypatch.setattr(service, "emitir_par", lambda *_: {"access_token": "ok"})

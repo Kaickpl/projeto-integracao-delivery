@@ -72,6 +72,7 @@ def test_migracao_cria_tabela_e_historico_isolado(banco_migrado):
             "sessoes_refresh",
             "codigos_autorizacao",
             "clientes_servico",
+            "redefinicoes_senha",
             "alembic_version",
         }
         assert not tabelas.get_table_names()

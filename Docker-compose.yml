@@ -25,3 +25,10 @@ services:
     command: uvicorn src.main:app --host 0.0.0.0 --port 8003 --reload
     volumes:
       - ./autorizacao/src:/code/src
+
+  # Servidor de e-mail de desenvolvimento: recebe os e-mails do Auth (ex.: recuperação
+  # de senha) e mostra numa página em http://localhost:8025. Nada sai para a internet.
+  mailpit:
+    image: axllent/mailpit:v1.34
+    ports:
+      - "8025:8025"

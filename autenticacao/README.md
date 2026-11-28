@@ -19,12 +19,12 @@ O access token de usuário usa `typ=at+jwt`, `kid`, `iss`, `sub` UUID, `aud`, `i
 
 O access token M2M tem validade configurável de 1 a 15 minutos (10 por padrão), `sub=servico:<client_id>`, `client_id` e `scope`; não contém `role`, `sid`, claims pessoais nem refresh token. A validade curta limita o tempo de uso de tokens já emitidos: desativar ou rotacionar um cliente impede novas emissões, mas tokens existentes podem ser aceitos até expirar. Consumidores que exijam revogação imediata devem consultar a decisão de escopos no RBAC em cada operação protegida. O RBAC valida assinatura por JWKS e compara os escopos com a política atual em `POST /v1/tokens/servico/validar`.
 
-## Recuperação de senha
+## Troca de senha (versão simplificada)
 
-- `POST /v1/senha/esqueci` responde sempre `202` com a mesma mensagem. Se o e-mail tiver credencial, envia um link de uso único para `SENHA_RECUPERACAO_URL#token=...`, válido por `SENHA_RECUPERACAO_MINUTOS`. O banco guarda só o hash do token; um link novo invalida os anteriores; há no máximo 3 pedidos por conta a cada 15 minutos.
-- `POST /v1/senha/redefinir` troca a senha com o token, limpa o bloqueio por tentativas e revoga todas as sessões da conta. Link inválido, usado ou vencido recebe `400`.
+- `POST /v1/senha/esqueci` recebe o e-mail. Se houver conta, devolve um token de uso único, válido por `SENHA_RECUPERACAO_MINUTOS` (10 por padrão); se não houver, `404`. O banco guarda só o hash do token; um pedido novo invalida os anteriores; há no máximo 5 pedidos por conta a cada 15 minutos.
+- `POST /v1/senha/redefinir` troca a senha com o token, limpa o bloqueio por tentativas e revoga todas as sessões da conta. Token inválido, usado ou vencido recebe `400`.
 
-O e-mail sai por SMTP. Em desenvolvimento, o serviço `mailpit` do `Docker-compose.yml` recebe as mensagens e as mostra em <http://localhost:8025>; o `.env.example` já aponta para ele (`SMTP_HOST=mailpit`, `SMTP_PORT=1025`, `SMTP_SEGURANCA=nenhuma`). Em produção, configure o SMTP do provedor (`starttls` na porta 587 ou `ssl` na 465), com usuário e senha só no `.env`. Sem `SMTP_HOST`, o link é criado mas nenhum e-mail é enviado. Os registros de erro de envio não incluem destinatário nem link.
+Não há envio de e-mail: é uma simplificação para o projeto da disciplina. Quem souber o e-mail de uma conta consegue trocar a senha dela, e a rota revela se o e-mail está cadastrado. Para uso real, a troca precisa voltar a exigir uma prova de posse, como um link enviado ao e-mail.
 
 O grant de senha (`password`) não é aceito no endpoint de tokens. A senha é enviada apenas a `/v1/oauth/entrar`, e o código emitido ali só é trocado com o verificador PKCE. Client Credentials fica desativado por padrão até o aceite do contrato pelos consumidores. Quando habilitado, aparece nos metadados OAuth.
 
@@ -36,7 +36,7 @@ O grant de senha (`password`) não é aceito no endpoint de tokens. A senha é e
 4. Defina `PERFIS_URL`, `AUTORIZACAO_URL`, `OAUTH_CLIENT_ID`, `OAUTH_REDIRECT_URI`, `OAUTH_REDIRECT_URIS`, `CORS_ORIGENS_PERMITIDAS`, `JWT_ISSUER` e `JWT_AUDIENCE` conforme o ambiente. As listas de callbacks e origens usam valores separados por vírgula e devem conter URLs exatas, sem curingas. No RBAC, configure `AUTHENTICACAO_URL` e `AUTHENTICACAO_SERVICE_TOKEN` para a introspecção online.
 
 O CORS do Auth atende os frontends que fazem `fetch` para os metadados OAuth, troca/renovação de tokens e logout. A navegação para `/v1/oauth/autorizar` e o formulário `/v1/oauth/entrar` não dependem de CORS. Em desenvolvimento, o `.env.example` permite as origens `localhost:3000` e `localhost:5173`; no deploy, substitua pelas origens HTTPS publicadas. Registre todos os callbacks de cada aplicativo OAuth em `OAUTH_REDIRECT_URI` e `OAUTH_REDIRECT_URIS`.
-5. Para a recuperação de senha, defina `SENHA_RECUPERACAO_URL` (a página do frontend que recebe o link), `SENHA_RECUPERACAO_MINUTOS` (5 a 120) e as variáveis `SMTP_*`.
+5. `SENHA_RECUPERACAO_MINUTOS` (1 a 120, padrão 10) é o prazo para concluir a troca de senha depois de informar o e-mail.
 6. Mantenha `OAUTH_CLIENT_CREDENTIALS_ENABLED=false` até Financeiro, Catálogo e RBAC aprovarem o método Basic, os nomes de `resource`/escopos, `sub` e validade. `OAUTH_SERVICE_TOKEN_MINUTES` limita os tokens de serviço a no máximo 15 minutos.
 
 `PERFIS_STATUS_SERVICE_TOKEN` autentica Auth ao consultar status em Perfis. Ele deve corresponder a `INTERNAL_SERVICE_TOKEN` de Perfis. `PERFIS_SERVICE_TOKEN` autentica Perfis ao criar credenciais em Auth e deve corresponder a `AUTENTICACAO_SERVICE_TOKEN` de Perfis. Mantenha valores distintos para cada direção.

@@ -1,5 +1,4 @@
 from pathlib import Path
-from typing import Literal
 
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -27,16 +26,8 @@ class Settings(BaseSettings):
     JWT_AUDIENCE: str = "delivery-api"
     OAUTH_CLIENT_CREDENTIALS_ENABLED: bool = False
     OAUTH_SERVICE_TOKEN_MINUTES: int = 10
-    # Recuperação de senha: página do frontend que recebe o token e validade do link.
-    SENHA_RECUPERACAO_URL: str = "http://localhost:3000/redefinir-senha"
-    SENHA_RECUPERACAO_MINUTOS: int = 30
-    # Envio de e-mail. Sem SMTP_HOST, o pedido é registrado, mas nenhum e-mail sai.
-    SMTP_HOST: str = ""
-    SMTP_PORT: int = 587
-    SMTP_SEGURANCA: Literal["starttls", "ssl", "nenhuma"] = "starttls"
-    SMTP_USUARIO: str = ""
-    SMTP_SENHA: SecretStr = SecretStr("")
-    SMTP_REMETENTE: str = "Zeppel <nao-responda@zeppel.local>"
+    # Troca de senha: minutos para concluir a troca depois de informar o e-mail.
+    SENHA_RECUPERACAO_MINUTOS: int = 10
 
     model_config = SettingsConfigDict(
         env_file=Path(__file__).resolve().parents[2] / ".env",
@@ -73,8 +64,8 @@ class Settings(BaseSettings):
     @field_validator("SENHA_RECUPERACAO_MINUTOS")
     @classmethod
     def validar_validade_recuperacao(cls, valor: int) -> int:
-        if not 5 <= valor <= 120:
-            raise ValueError("SENHA_RECUPERACAO_MINUTOS deve estar entre 5 e 120")
+        if not 1 <= valor <= 120:
+            raise ValueError("SENHA_RECUPERACAO_MINUTOS deve estar entre 1 e 120")
         return valor
 
     @property

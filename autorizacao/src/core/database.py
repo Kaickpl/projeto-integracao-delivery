@@ -10,6 +10,7 @@ SCHEMA = "autorizacao"
 
 class Settings(BaseSettings):
     DATABASE_URL: str
+    CORS_ORIGENS_PERMITIDAS: str = "http://localhost:3000,http://localhost:5173"
     INTERNAL_SERVICE_TOKEN: SecretStr = SecretStr("")
     AUTHENTICACAO_SERVICE_TOKEN: SecretStr = SecretStr("")
     AUTHENTICACAO_URL: str = "http://autenticacao:8001"

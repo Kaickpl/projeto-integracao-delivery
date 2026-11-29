@@ -10,6 +10,7 @@ import httpx
 import jwt
 from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient, PyJWKClientConnectionError, PyJWKClientError
 from pydantic import BaseModel, ConfigDict, Field
@@ -72,6 +73,18 @@ class FalhaAutorizacao(Exception):
 
 
 app = FastAPI(title="Serviço de Autorização e RBAC")
+origens_cors = [
+    origem.strip()
+    for origem in settings.CORS_ORIGENS_PERMITIDAS.split(",")
+    if origem.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origens_cors,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+    allow_credentials=False,
+)
 
 
 @app.exception_handler(FalhaAutorizacao)

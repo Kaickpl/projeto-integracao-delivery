@@ -1,4 +1,4 @@
-"""Recuperação de senha contra o PostgreSQL local descartável (TEST_DATABASE_URL)."""
+"""Troca de senha contra o PostgreSQL local descartável (TEST_DATABASE_URL)."""
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -18,11 +18,9 @@ from tests.test_credenciais_postgres import banco_migrado  # noqa: F401  (fixtur
 
 
 @pytest.fixture
-def cliente_e_envios(monkeypatch):
-    enviados = []
-    monkeypatch.setattr(service, "enviar_link_por_email", enviados.append)
+def cliente():
     with TestClient(app) as cliente:
-        yield cliente, enviados
+        yield cliente
 
 
 def _nova_conta(fabrica, senha="Senha-original-1"):
@@ -46,29 +44,27 @@ def _nova_conta(fabrica, senha="Senha-original-1"):
     return conta_id, email
 
 
-def _token(link: str) -> str:
-    return link.split("#token=", 1)[1]
+def _pedir(cliente, email):
+    return cliente.post("/v1/senha/esqueci", json={"email": email})
 
 
-def test_link_redefine_senha_uma_vez_e_revoga_sessoes(banco_migrado, cliente_e_envios):  # noqa: F811
+def test_email_e_nova_senha_trocam_a_senha_uma_vez_e_revogam_sessoes(banco_migrado, cliente):  # noqa: F811
     _, fabrica, _ = banco_migrado
-    cliente, enviados = cliente_e_envios
     conta_id, email = _nova_conta(fabrica)
 
-    resposta = cliente.post("/v1/senha/esqueci", json={"email": email.upper()})
-    assert resposta.status_code == 202
-    assert len(enviados) == 1 and enviados[0].email == email
-    token = _token(enviados[0].link)
-    assert enviados[0].link.startswith("http://localhost:3000/redefinir-senha#token=")
+    resposta = _pedir(cliente, email.upper())
+    assert resposta.status_code == 200
+    token = resposta.json()["token"]
+    assert resposta.json()["expira_em_minutos"] == 10
     with fabrica() as sessao:
         registro = sessao.scalar(select(RedefinicaoSenha).where(RedefinicaoSenha.conta_id == conta_id))
         assert registro.token_hash != token and len(registro.token_hash) == 64
-        assert timedelta(minutes=29) < registro.expira_em - registro.criado_em <= timedelta(minutes=30)
+        assert timedelta(minutes=9) < registro.expira_em - registro.criado_em <= timedelta(minutes=10)
 
     assert cliente.post("/v1/senha/redefinir", json={"token": token, "senha": "Senha-nova-2"}).status_code == 204
     reuso = cliente.post("/v1/senha/redefinir", json={"token": token, "senha": "Senha-nova-3"})
     assert reuso.status_code == 400
-    assert reuso.json() == {"detail": service.MENSAGEM_LINK_INVALIDO}
+    assert reuso.json() == {"detail": service.MENSAGEM_PEDIDO_INVALIDO}
 
     with fabrica() as sessao:
         credencial = RepositorioCredenciais(sessao).buscar_por_conta_id(conta_id)
@@ -88,30 +84,27 @@ def test_link_redefine_senha_uma_vez_e_revoga_sessoes(banco_migrado, cliente_e_e
         assert oauth_service._validar_credencial_para_login(sessao, email, "Senha-nova-2").conta_id == conta_id
 
 
-def test_email_desconhecido_responde_igual_e_nao_grava(banco_migrado, cliente_e_envios):  # noqa: F811
+def test_email_sem_conta_recebe_404_e_nao_grava(banco_migrado, cliente):  # noqa: F811
     _, fabrica, _ = banco_migrado
-    cliente, enviados = cliente_e_envios
     with fabrica() as sessao:
         antes = sessao.scalar(select(func.count()).select_from(RedefinicaoSenha))
 
-    resposta = cliente.post("/v1/senha/esqueci", json={"email": f"{uuid4().hex}@example.com"})
+    resposta = _pedir(cliente, f"{uuid4().hex}@example.com")
 
-    assert resposta.status_code == 202
-    assert enviados == []
+    assert resposta.status_code == 404
+    assert resposta.json() == {"detail": service.MENSAGEM_SEM_CONTA}
     with fabrica() as sessao:
         assert sessao.scalar(select(func.count()).select_from(RedefinicaoSenha)) == antes
 
 
-def test_link_novo_invalida_o_anterior_e_pedidos_tem_limite(banco_migrado, cliente_e_envios):  # noqa: F811
+def test_pedido_novo_invalida_o_anterior_e_ha_limite(banco_migrado, cliente):  # noqa: F811
     _, fabrica, _ = banco_migrado
-    cliente, enviados = cliente_e_envios
     conta_id, email = _nova_conta(fabrica)
 
-    for _ in range(service.LIMITE_PEDIDOS + 1):
-        assert cliente.post("/v1/senha/esqueci", json={"email": email}).status_code == 202
+    respostas = [_pedir(cliente, email) for _ in range(service.LIMITE_PEDIDOS + 1)]
 
-    assert len(enviados) == service.LIMITE_PEDIDOS
-    primeiro, ultimo = _token(enviados[0].link), _token(enviados[-1].link)
+    assert [r.status_code for r in respostas] == [200] * service.LIMITE_PEDIDOS + [429]
+    primeiro, ultimo = respostas[0].json()["token"], respostas[service.LIMITE_PEDIDOS - 1].json()["token"]
     assert cliente.post("/v1/senha/redefinir", json={"token": primeiro, "senha": "Senha-nova-2"}).status_code == 400
     assert cliente.post("/v1/senha/redefinir", json={"token": ultimo, "senha": "Senha-nova-2"}).status_code == 204
     with fabrica() as sessao:
@@ -121,16 +114,15 @@ def test_link_novo_invalida_o_anterior_e_pedidos_tem_limite(banco_migrado, clien
         assert total == service.LIMITE_PEDIDOS
 
 
-def test_link_expirado_e_recusado(banco_migrado, cliente_e_envios):  # noqa: F811
+def test_pedido_vencido_e_recusado(banco_migrado, cliente):  # noqa: F811
     _, fabrica, _ = banco_migrado
-    cliente, enviados = cliente_e_envios
     conta_id, email = _nova_conta(fabrica)
-    cliente.post("/v1/senha/esqueci", json={"email": email})
+    token = _pedir(cliente, email).json()["token"]
     with fabrica.begin() as sessao:
         registro = sessao.scalar(select(RedefinicaoSenha).where(RedefinicaoSenha.conta_id == conta_id))
         registro.expira_em = datetime.now(timezone.utc) - timedelta(seconds=1)
 
-    resposta = cliente.post("/v1/senha/redefinir", json={"token": _token(enviados[0].link), "senha": "Senha-nova-2"})
+    resposta = cliente.post("/v1/senha/redefinir", json={"token": token, "senha": "Senha-nova-2"})
 
     assert resposta.status_code == 400
     with fabrica() as sessao:
@@ -138,16 +130,15 @@ def test_link_expirado_e_recusado(banco_migrado, cliente_e_envios):  # noqa: F81
         assert verificar_senha("Senha-original-1", credencial.senha_hash)
 
 
-def test_excluir_conta_apaga_os_pedidos_de_redefinicao(banco_migrado, cliente_e_envios):  # noqa: F811
+def test_excluir_conta_apaga_os_pedidos_de_troca(banco_migrado, cliente):  # noqa: F811
     _, fabrica, _ = banco_migrado
-    cliente, enviados = cliente_e_envios
     conta_id, email = _nova_conta(fabrica)
-    cliente.post("/v1/senha/esqueci", json={"email": email})
+    token = _pedir(cliente, email).json()["token"]
 
     with fabrica() as sessao:
         oauth_service.remover_credencial_e_revogar_sessoes(sessao, conta_id)
 
-    resposta = cliente.post("/v1/senha/redefinir", json={"token": _token(enviados[0].link), "senha": "Senha-nova-2"})
+    resposta = cliente.post("/v1/senha/redefinir", json={"token": token, "senha": "Senha-nova-2"})
     assert resposta.status_code == 400
     with fabrica() as sessao:
         restantes = sessao.scalar(

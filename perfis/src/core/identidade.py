@@ -5,7 +5,7 @@ from src.core.exceptions import AcaoNaoPermitida, ServicoIndisponivel
 
 
 def criar_credencial_e_associar_papel(conta_id, email: str, senha: str, role: str) -> None:
-    timeout = settings.VIACEP_TIMEOUT
+    timeout = settings.INTEGRATION_TIMEOUT_SECONDS
     try:
         credencial = httpx.post(
             f"{settings.AUTENTICACAO_URL.rstrip('/')}/v1/interno/credenciais",

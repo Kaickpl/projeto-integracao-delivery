@@ -8,6 +8,8 @@ class Settings(BaseSettings):
     AUTENTICACAO_SERVICE_TOKEN: str = ""
     AUTORIZACAO_URL: str = "http://autorizacao:8003"
     AUTORIZACAO_SERVICE_TOKEN: str = ""
+    # Tempo máximo para provisionar credenciais/papel nos serviços dependentes.
+    INTEGRATION_TIMEOUT_SECONDS: float = 90.0
     # Tempo máximo para o RBAC validar o token do usuário em rotas protegidas.
     AUTORIZACAO_TIMEOUT: float = 3.0
     PERFIS_OAUTH_AUDIENCE: str = "http://perfis:8002"

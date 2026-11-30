@@ -1,6 +1,23 @@
 # Contrato OAuth 2.0 e tokens — Identidade
 
-**Estado:** Authorization Code + PKCE, refresh, revogação, introspecção e JWKS estão implementados. Client Credentials está implementado atrás de configuração desativada por padrão; os consumidores só devem utilizá-lo depois de aceitar o contrato e habilitá-lo explicitamente.
+**Estado:** Authorization Code + PKCE, refresh, revogação, introspecção e JWKS estão implementados. Client Credentials está implementado e desativado por padrão; está habilitado no staging para o cliente de teste do Financeiro. A emissão M2M e a leitura de perfil foram testadas manualmente no Postman; falta o teste pelo worker real e a confirmação formal dos detalhes do contrato pelo Financeiro.
+
+## URLs publicadas de staging
+
+| Serviço/recurso | URL |
+|---|---|
+| Auth | <https://identidade-auth-staging.onrender.com> |
+| Perfis | <https://identidade-perfis-staging.onrender.com> |
+| Autorização/RBAC | <https://identidade-rbac-staging.onrender.com> |
+| JWKS | <https://identidade-auth-staging.onrender.com/.well-known/jwks.json> |
+| Metadados OAuth | <https://identidade-auth-staging.onrender.com/.well-known/oauth-authorization-server> |
+| Swagger Auth | <https://identidade-auth-staging.onrender.com/docs> |
+| Swagger Perfis | <https://identidade-perfis-staging.onrender.com/docs> |
+| Swagger Autorização/RBAC | <https://identidade-rbac-staging.onrender.com/docs> |
+
+O issuer (`iss`) publicado do Auth é `https://identidade-auth-staging.onrender.com`. Para tokens de usuário, o código usa `delivery-api` como audiência padrão (`JWT_AUDIENCE`); confirme o valor efetivo configurado no Render antes de fechar esse contrato com os consumidores. Para o token M2M do Financeiro, o `resource`/`aud` de staging é `https://identidade-perfis-staging.onrender.com` e o escopo testado é `perfis:ler`.
+
+Esses endereços são de staging e não substituem os exemplos locais. Para executar localmente, siga os `.env.example` e [Integração local](../../docs/INTEGRACAO_LOCAL.md), usando as URLs e callbacks locais apropriados.
 
 ## Serviços e responsabilidades
 
@@ -94,9 +111,9 @@ pedidos dela.
 
 ### Serviço para serviço
 
-Client Credentials usa `client_secret_basic`, `resource` como URI absoluta (RFC 8707) e `scope` com escopos separados por espaço em `POST /v1/oauth/tokens`. Erros incluem `error` OAuth estável e a mensagem comum em português. O Auth armazena somente hash Argon2id de credenciais individuais. Antes de emitir, consulta a política autoritativa de audiência/escopos no RBAC. O grant fica desativado por padrão até o aceite dos consumidores e do RBAC; quando habilitado, é publicado nos metadados.
+Client Credentials usa `client_secret_basic`, `resource` como URI absoluta (RFC 8707) e `scope` com escopos separados por espaço em `POST /v1/oauth/tokens`. Erros incluem `error` OAuth estável e a mensagem comum em português. O Auth armazena somente hash Argon2id de credenciais individuais. Antes de emitir, consulta a política autoritativa de audiência/escopos no RBAC. O grant fica desativado por padrão (`OAUTH_CLIENT_CREDENTIALS_ENABLED=false`). No staging está habilitado para o teste do Financeiro; em outros ambientes, só deve ser ativado após o aceite e provisionamento correspondentes. Quando habilitado, `client_credentials` é publicado nos metadados.
 
-O access token M2M usa `sub=servico:<client_id>`, `client_id` e `scope`, além de `iss`, `aud`, `iat`, `exp` e `jti`. Não inclui `role`, `sid` ou claims pessoais; não há refresh token. Para o worker do Financeiro, a validade acordada é **10 minutos** (`OAUTH_SERVICE_TOKEN_MINUTES=10`). Rotacionar/desativar um cliente ou remover escopos impede novas emissões, mas tokens existentes validados localmente podem ser aceitos até `exp`, por no máximo 10 minutos. O Financeiro validará assinatura e claims localmente por JWKS nas chamadas M2M de leitura de perfil, sem consultar RBAC a cada requisição. O RBAC continua sendo a fonte autoritativa consultada pelo Auth na emissão; `POST /v1/tokens/servico/validar` permanece disponível para operações que precisem conferir a política atual online. Perfis oferece `GET /v1/perfis/{id}` com audiência local `http://perfis:8002` e escopo `perfis:ler`; no ambiente publicado, a audiência deve ser substituída pela URL real de Perfis.
+O access token M2M usa `sub=servico:<client_id>`, `client_id` e `scope`, além de `iss`, `aud`, `iat`, `exp` e `jti`. Não inclui `role`, `sid` ou claims pessoais; não há refresh token. Para o worker do Financeiro, a validade definida para staging é **10 minutos** (`OAUTH_SERVICE_TOKEN_MINUTES=10`). Rotacionar/desativar um cliente ou remover escopos impede novas emissões, mas tokens existentes validados localmente podem ser aceitos até `exp`, por no máximo 10 minutos. Na leitura M2M de perfil, Perfis valida assinatura e claims localmente por JWKS, sem consultar RBAC a cada requisição; a emissão e a leitura foram testadas manualmente em staging, e ainda falta o teste pelo worker real. O RBAC continua sendo a fonte autoritativa consultada pelo Auth na emissão; `POST /v1/tokens/servico/validar` permanece disponível para operações que precisem conferir a política atual online. Perfis oferece `GET /v1/perfis/{id}` com audiência local `http://perfis:8002` e escopo `perfis:ler`; em staging, use `https://identidade-perfis-staging.onrender.com` como audiência.
 
 Clientes são provisionados em operação administrativa local; o segredo aparece apenas uma vez. Permissões são concedidas/removidas no RBAC por operação administrativa local. Chamadas internas atuais entre Auth, Perfis e RBAC continuam com seus tokens dedicados até cada consumidor migrar. RabbitMQ não participa da emissão, da consulta de permissões nem da validação de tokens.
 
@@ -127,7 +144,7 @@ Os caminhos da API são o contrato em português. Os caminhos `/.well-known/jwks
 - Claims: `iss`, `sub` (UUID `conta_id`), `aud`, `exp`, `iat`, `jti`, `client_id` e `role`.
 - `role` aceita `CLIENTE`, `LOJA`, `ENTREGADOR` ou `ADMIN`, sempre obtido da associação autoritativa em Autorização/RBAC.
 - Não incluir nome, e-mail, CPF, telefone, senha ou outro dado pessoal cadastral.
-- Os serviços validam localmente assinatura, `typ`, `iss`, `aud` e `exp` por JWKS. Para tokens de usuário, o contrato INT-05 continua exigindo validação online no RBAC/Auth para detectar revogação e papel desatualizado. Para o token M2M do Financeiro na leitura de perfil, foi acordada validação local por JWKS e escopo, sem consulta ao RBAC por chamada, aceitando a janela de até 10 minutos para uma alteração de permissão/revogação surtir efeito. A API de recurso deve aplicar audiência e escopo localmente.
+- Os serviços validam localmente assinatura, `typ`, `iss`, `aud` e `exp` por JWKS. Para tokens de usuário, o contrato INT-05 exige validação online no RBAC/Auth para detectar revogação e papel desatualizado. Para o token M2M do Financeiro na leitura de perfil, foi adotada validação local por JWKS e escopo, sem consulta ao RBAC por chamada, aceitando a janela de até 10 minutos para uma alteração de permissão/desativação surtir efeito. A API de recurso deve aplicar audiência e escopo localmente.
 
 ## Refresh, status e revogação
 
@@ -160,8 +177,8 @@ Um evento de auditoria ou notificação de revogação poderá ser combinado fut
 
 ## Pendências de integração
 
-1. Financeiro, Catálogo e Autorização/RBAC precisam aceitar o método de autenticação, formato de `sub`, `aud`/`resource`, nomes de escopos e validade dos tokens M2M antes de habilitar o grant em ambientes compartilhados.
-2. Ainda falta integrar um consumidor real da turma; os testes locais usam um fluxo simulado.
-3. Qualquer uso de RabbitMQ precisa de contrato acordado com os serviços participantes. Não é dependência para emitir ou validar tokens neste contrato.
+1. **Financeiro:** confirmar formalmente `resource`/`aud`, escopo `perfis:ler`, resposta `id`/`nome`/`email` e estratégia local via JWKS; executar um teste pelo worker real. A emissão de token e a consulta de perfil já passaram por teste manual no Postman em staging.
+2. **Catálogo:** confirmar `sub` UUID, `role=LOJA`, valor efetivo de `aud` de usuário no staging, origem do Front e callback OAuth; realizar teste integrado. Veja [Integração Identidade × Catálogo](../../docs/INTEGRACAO_IDENTIDADE_CATALOGO.md).
+3. Qualquer uso futuro de RabbitMQ precisa de contrato com os serviços participantes. RabbitMQ não é dependência para emitir ou validar tokens neste contrato.
 
-O código de Client Credentials, as migrações, os comandos de gestão e os testes locais já estão implementados. A configuração permanece `OAUTH_CLIENT_CREDENTIALS_ENABLED=false` por padrão até os aceites acima.
+O código de Client Credentials, as migrações, os comandos de gestão e os testes estão implementados. `OAUTH_CLIENT_CREDENTIALS_ENABLED` continua `false` por padrão no código; a implantação de staging é uma exceção configurada para o teste do Financeiro. Nunca registre aqui segredos, access tokens ou credenciais de consumidores.

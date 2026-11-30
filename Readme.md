@@ -38,7 +38,7 @@ Continuam públicos o cadastro (`POST /clientes`, `/lojas`, `/entregadores`), a 
 
 O Auth também implementa `grant_type=client_credentials`, com segredo individual por serviço, escopos e audiência. O RBAC mantém a política de permissões; os tokens M2M não têm `role` de usuário nem refresh token. A validade padrão é 10 minutos.
 
-Este fluxo está **desativado por padrão** com `OAUTH_CLIENT_CREDENTIALS_ENABLED=false`. O Financeiro aceitou tokens M2M de 10 minutos validados localmente por JWKS para leitura de perfil, sem consultar RBAC a cada chamada; o RBAC continua autorizando escopos na emissão pelo Auth. Perfis oferece `GET /v1/perfis/{id}`, protegida pelo escopo `perfis:ler` e audiência local `http://perfis:8002`. O valor da audiência publicada e o provisionamento do cliente real ficam para quando o ambiente compartilhado estiver disponível. RabbitMQ não participa da emissão nem da decisão de autorização. Mais detalhes estão em [Alinhamento Client Credentials](autenticacao/docs/ALINHAMENTO_CLIENT_CREDENTIALS.md).
+O fluxo fica **desativado por padrão** (`OAUTH_CLIENT_CREDENTIALS_ENABLED=false`), mas está habilitado no staging. O cliente de teste do worker do Financeiro conseguiu emitir token e consultar `GET /v1/perfis/{id}` no Postman. Perfis valida esse token localmente por JWKS, emissor, audiência e escopo `perfis:ler`; o RBAC autoriza os escopos na emissão pelo Auth. A validade M2M é de 10 minutos e não há refresh token. Falta o Financeiro confirmar formalmente o contrato e executar a integração pelo worker real. RabbitMQ não participa da emissão nem da decisão de autorização. Consulte [Integração com o Financeiro](docs/INTEGRACAO_IDENTIDADE_FINANCEIRO.md) e [Alinhamento Client Credentials](autenticacao/docs/ALINHAMENTO_CLIENT_CREDENTIALS.md).
 
 ## Endpoints de referência
 
@@ -125,11 +125,12 @@ A meta do projeto é 80% de cobertura agregada, com mínimo de 75% por serviço 
 - [Código e Swagger de Perfis](perfis/src/api/router.py)
 - [Autorização/RBAC](autorizacao/README.md)
 - [Integração local dos três serviços](docs/INTEGRACAO_LOCAL.md)
+- [Guia de integração com o Financeiro](docs/INTEGRACAO_IDENTIDADE_FINANCEIRO.md)
+- [Guia de integração com o Catálogo](docs/INTEGRACAO_IDENTIDADE_CATALOGO.md)
 
 ## Pendências conhecidas
 
 - Fazer a suspensão de conta valer na hora: a introspecção do Auth não confere o status, então uma conta suspensa mantém acesso até o access token expirar (até 25 minutos).
-- Definir recuperação/idempotência para falhas parciais no cadastro, que atualmente chama Perfis, Auth e RBAC sem uma transação distribuída.
-- Obter o aceite de Vitor e dos consumidores para os contratos de login, validação JWT/JWKS, audiência, escopos e claims.
-- Testar Client Credentials com um consumidor real da turma; os testes atuais usam um consumidor simulado.
-- Confirmar as migrações e configurações no ambiente compartilhado por procedimento controlado.
+- Catálogo: confirmar o uso de `sub` UUID e `role=LOJA`, escolher/aceitar a validação online pelo RBAC, informar a origem do Front e o callback OAuth, e realizar um teste integrado com a API do Catálogo.
+- Financeiro: confirmar formalmente audiência, escopo `perfis:ler`, campos `id`/`nome`/`email` e validação local por JWKS; testar pelo worker real. O segredo do cliente deve ser rotacionado antes de ser entregue por canal privado, pois apareceu em capturas de tela durante o teste.
+- Confirmar o valor efetivo de `JWT_AUDIENCE` no staging antes de compartilhar o contrato de tokens de usuário; o padrão no código é `delivery-api`.

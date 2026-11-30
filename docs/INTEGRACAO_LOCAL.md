@@ -74,7 +74,7 @@ revogado segue inválido, o RBAC continua retornando `401` para o token
 revogado e a conta temporariamente bloqueada continua recebendo `401` no
 login com a senha correta.
 
-O teste cria um cliente com CPF válido aleatório, envia `Idempotency-Key` UUID, verifica que o status pendente impede a autorização, confirma que a ativação sem token recebe `401`, ativa a conta com o token do ADMIN, consulta o papel no RBAC, conclui Authorization Code + PKCE, valida assinatura e claims via JWKS, verifica o access token no endpoint RBAC, renova e revoga em outra instância Auth com a mesma persistência, tenta reutilizar o refresh anterior e confirma que o RBAC retorna `401` após a revogação. Também testa logout com access token e confirma que o refresh da família deixa de funcionar.
+O teste cria um cliente com CPF válido aleatório, envia `Idempotency-Key` UUID, verifica que o cadastro válido retorna status ativo, confirma que a ativação sem token recebe `401`, ativa a conta com o token do ADMIN, consulta o papel no RBAC, conclui Authorization Code + PKCE, valida assinatura e claims via JWKS, verifica o access token no endpoint RBAC, renova e revoga em outra instância Auth com a mesma persistência, tenta reutilizar o refresh anterior e confirma que o RBAC retorna `401` após a revogação. Também testa logout com access token e confirma que o refresh da família deixa de funcionar.
 
 O mesmo arquivo de teste inclui Client Credentials para permissões de pagamento e leitura de perfil, usando clientes temporários criados pelas fixtures somente no banco local. Ele solicita tokens com Basic, valida assinatura/claims via JWKS e consulta `GET /v1/perfis/{id}` com `perfis:ler`. As fixtures gravam a partir do container Auth e recusam qualquer banco que não esteja no host `banco_integracao`, com usuário `integracao_teste` e nome iniciado por `delivery_teste`. Com `INTEGRATION_RESTART_AUTH_REPLICA=1`, também reinicia a réplica e confirma que ela continua autenticando o cliente pelo estado persistido no banco.
 
@@ -83,6 +83,8 @@ as duas instâncias e verifica que ambas bloqueiam o login e que a troca
 de um código anterior também falha. O teste PostgreSQL em
 `autenticacao/tests/test_credenciais_postgres.py` usa um relógio controlado
 para cobrir os limites da janela e a limpeza após um login bem-sucedido.
+
+Cliente e entregador devem enviar `data_nascimento` (AAAA-MM-DD) a Perfis. A partir do dia em que completam 18 anos, o cadastro pode prosseguir. Uma data ausente ou idade insuficiente retorna HTTP 422 antes de gravar o perfil ou solicitar a credencial ao Auth.
 
 Todas as rotas de criação de perfil (`POST /clientes`, `/lojas`, `/entregadores` e `/admin/admins`) exigem `Idempotency-Key` UUID. O cliente deve gerar uma chave por cadastro e reutilizá-la em qualquer repetição do mesmo pedido. Perfis grava o perfil como identidade pendente antes de chamar Auth e RBAC; uma falha retorna `503`, preserva a chave e permite retomar o provisionamento com a mesma requisição. Uma nova chave não retoma o cadastro anterior. O endereço de cliente é opcional no `POST /clientes`. `GET`, `PATCH` e `DELETE /clientes/{id}` exigem token e as permissões próprias do CLIENTE; o PATCH atualiza nome/telefone e substitui ou remove o endereço. A exclusão remove o papel no RBAC, a credencial no Auth e revoga as sessões.
 

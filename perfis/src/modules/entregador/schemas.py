@@ -11,6 +11,7 @@ from pydantic import (
 )
 
 from src.core.validators import (
+    DataNascimento,
     cnh_valida,
     cpf_valido,
     limpar_documento,
@@ -51,6 +52,7 @@ def _validar_cnh(valor: str | None) -> str | None:
 class EntregadorCreate(BaseModel):
     nome: str = Field(min_length=2, max_length=150)
     cpf_cnpj: str
+    data_nascimento: DataNascimento
     email: EmailStr
     senha: str = Field(min_length=6, max_length=30)
     telefone: str = Field(min_length=8, max_length=20)

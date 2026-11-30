@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-from src.core.validators import cpf_valido, limpar_documento
+from src.core.validators import DataNascimento, cpf_valido, limpar_documento
 from src.modules.endereco.schemas import EnderecoCreate, EnderecoResponse
 from src.modules.perfil_usuario.perfil import StatusConta
 
@@ -11,6 +11,7 @@ from src.modules.perfil_usuario.perfil import StatusConta
 class ClienteCreate(BaseModel):
     nome: str = Field(min_length=2, max_length=150)
     cpf: str
+    data_nascimento: DataNascimento
     email: EmailStr
     senha: str = Field(min_length=6, max_length=30)
     telefone: str = Field(min_length=8, max_length=20)

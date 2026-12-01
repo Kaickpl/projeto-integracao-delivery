@@ -19,6 +19,7 @@ def cadastrar_cliente(
         tipo=TipoPerfil.CLIENTE,
         nome=dados.nome,
         cpf_cnpj=dados.cpf,
+        data_nascimento=dados.data_nascimento,
         email=str(dados.email),
         telefone=dados.telefone,
         data_nascimento=dados.data_nascimento,

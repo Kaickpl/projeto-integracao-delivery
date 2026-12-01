@@ -22,7 +22,6 @@ def cadastrar_cliente(
         data_nascimento=dados.data_nascimento,
         email=str(dados.email),
         telefone=dados.telefone,
-        data_nascimento=dados.data_nascimento,
         # Não há etapa de análise manual para clientes.
         status=StatusConta.ATIVO,
         endereco=Endereco(**dados.endereco.model_dump()) if dados.endereco else None,

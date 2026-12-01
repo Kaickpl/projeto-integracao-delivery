@@ -140,12 +140,10 @@ Para obter uma sessão de usuário de teste, use o Front publicado e entre com u
 
 O callback `https://oauth.pstmn.io/v1/callback` já foi cadastrado no Auth para o teste opcional pelo Postman. O `client_id` público OAuth é `delivery-app`; use Authorization Code + PKCE, sem client secret. Não compartilhe um access token de usuário neste documento.
 
-## Confirmações pedidas ao Financeiro
+## Próximos passos
 
-- Confirmar que `resource`/`aud` será `https://identidade-perfis-staging.onrender.com` no staging.
-- Confirmar o escopo `perfis:ler`.
-- Confirmar que os campos `id`, `nome` e `email` atendem ao worker de Notificações.
-- Executar o teste pelo worker real com o segredo M2M atual e reportar o resultado sem enviar token ou segredo.
-- Confirmar que as contas de teste e o UUID de perfil fornecidos atendem aos testes planejados.
+- O Financeiro deve atualizar o segredo no cofre do worker para o valor da última rotação, recebido por canal privado.
+- Executar a consulta pelo worker real e reportar o resultado sem enviar token ou segredo.
+- Usar as contas de teste compartilhadas por canal privado para validar os papéis necessários. Não registrar senhas neste documento.
 
-URLs de produção, issuer e audiência deverão ser substituídos pelos endereços do ambiente publicado definitivo quando houver deploy de produção.
+Para esta integração, considerem definitivas as URLs, o `issuer` e as audiências informadas neste documento. Se algum endereço mudar, atualizaremos o contrato e avisaremos os consumidores antes da alteração.

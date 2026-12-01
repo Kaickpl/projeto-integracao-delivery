@@ -21,7 +21,7 @@ def cadastrar_cliente(
         cpf_cnpj=dados.cpf,
         email=str(dados.email),
         telefone=dados.telefone,
-        # A aprovação do cadastro é a validação matemática do CPF no schema.
+        data_nascimento=dados.data_nascimento,
         # Não há etapa de análise manual para clientes.
         status=StatusConta.ATIVO,
         endereco=Endereco(**dados.endereco.model_dump()) if dados.endereco else None,

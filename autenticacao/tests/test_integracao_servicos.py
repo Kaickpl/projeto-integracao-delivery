@@ -143,7 +143,8 @@ def _reiniciar_replica_auth_e_aguardar(url: str) -> None:
     raise AssertionError("A réplica do Auth não voltou após o reinício")
 
 
-def test_perfis_recusa_admin_menor_de_idade_antes_de_provisionar():
+@pytest.mark.parametrize("caminho", ["/admin/admins", "/clientes", "/entregadores"])
+def test_perfis_recusa_menor_de_idade_antes_de_provisionar(caminho):
     bases = _ambiente_integracao()
     hoje = date.today()
     try:
@@ -158,15 +159,20 @@ def test_perfis_recusa_admin_menor_de_idade_antes_de_provisionar():
         "telefone": "71999990000",
     }
     headers = {"Idempotency-Key": str(uuid.uuid4())}
-    rota = f"{bases['PERFIS']}/admin/admins"
+    if caminho == "/clientes":
+        dados["cpf"] = dados.pop("cpf_cnpj")
+    elif caminho == "/entregadores":
+        dados["tipo_veiculo"] = "BICICLETA"
+    rota = bases["PERFIS"] + caminho
     with httpx.Client(timeout=10, follow_redirects=False) as client:
-        tokens_admin = _autenticar(
-            client,
-            bases["AUTH"],
-            os.getenv("INTEGRATION_ADMIN_EMAIL", "admin-integracao@example.com"),
-            os.getenv("INTEGRATION_ADMIN_SENHA", "Admin-integracao-2026"),
-        )
-        headers["Authorization"] = f"Bearer {tokens_admin['access_token']}"
+        if caminho == "/admin/admins":
+            tokens_admin = _autenticar(
+                client,
+                bases["AUTH"],
+                os.getenv("INTEGRATION_ADMIN_EMAIL", "admin-integracao@example.com"),
+                os.getenv("INTEGRATION_ADMIN_SENHA", "Admin-integracao-2026"),
+            )
+            headers["Authorization"] = f"Bearer {tokens_admin['access_token']}"
         recusada = client.post(
             rota, headers=headers,
             json={**dados, "data_nascimento": (maioridade + timedelta(days=1)).isoformat()},
@@ -216,6 +222,7 @@ def test_cadastro_login_refresh_revogacao_status_e_papel_nos_tres_servicos():
             json={
                 "nome": "Cliente de integração",
                 "cpf": _cpf_valido(),
+                "data_nascimento": "1995-08-20",
                 "email": email,
                 "senha": senha,
                 "telefone": "71999990000",
@@ -223,29 +230,13 @@ def test_cadastro_login_refresh_revogacao_status_e_papel_nos_tres_servicos():
         )
         assert cadastro.status_code == 201, cadastro.text
         conta_id = cadastro.json()["id"]
-        assert cadastro.json()["status"] == "PENDENTE_APROVACAO"
+        assert cadastro.json()["status"] == "ATIVO"
 
         status_headers = {"Authorization": f"Bearer {token_perfis}"}
         status_url = f"{perfis_url}/v1/interno/contas/{conta_id}/status"
         status = client.get(status_url, headers=status_headers)
         assert status.status_code == 200, status.text
-        assert status.json()["status"] == "PENDENTE_APROVACAO"
-
-        verificador_pendente = secrets.token_urlsafe(32)
-        parametros_pendentes = {
-            "client_id": "delivery-app",
-            "redirect_uri": "http://localhost:3000/oauth/callback",
-            "response_type": "code",
-            "code_challenge": _desafio(verificador_pendente),
-            "code_challenge_method": "S256",
-            "state": secrets.token_urlsafe(20),
-        }
-        bloqueado = client.post(
-            f"{auth_url}/v1/oauth/entrar",
-            data={**parametros_pendentes, "email": email, "senha": senha},
-        )
-        assert bloqueado.status_code == 403
-        assert "access_token" not in bloqueado.text
+        assert status.json()["status"] == "ATIVO"
 
         # A rota de admin exige token com perfis:alterar_status. O ADMIN é
         # criado antes pelo serviço preparar_admin_inicial da pilha local.
@@ -302,13 +293,22 @@ def test_cadastro_login_refresh_revogacao_status_e_papel_nos_tres_servicos():
         assert papel.status_code == 200, papel.text
         assert papel.json()["role"] == "CLIENTE"
 
+        verificador_login = secrets.token_urlsafe(32)
+        parametros_login = {
+            "client_id": "delivery-app",
+            "redirect_uri": "http://localhost:3000/oauth/callback",
+            "response_type": "code",
+            "code_challenge": _desafio(verificador_login),
+            "code_challenge_method": "S256",
+            "state": secrets.token_urlsafe(20),
+        }
         for email_incorreto, senha_incorreta in (
             (email, "senha-incorreta"),
             (f"inexistente-{uuid.uuid4().hex}@example.com", senha),
         ):
             recusada = client.post(
                 f"{auth_url}/v1/oauth/entrar",
-                data={**parametros_pendentes, "email": email_incorreto, "senha": senha_incorreta},
+                data={**parametros_login, "email": email_incorreto, "senha": senha_incorreta},
             )
             assert recusada.status_code == 401
             assert recusada.json() == {"detail": "Usuário ou senha inválidos"}
@@ -498,6 +498,7 @@ def test_cliente_cadastra_endereco_consulta_edita_e_exclui_a_propria_conta():
             json={
                 "nome": "Cliente CRUD",
                 "cpf": _cpf_valido(),
+                "data_nascimento": "1995-08-20",
                 "email": email,
                 "senha": senha,
                 "telefone": "71999990000",

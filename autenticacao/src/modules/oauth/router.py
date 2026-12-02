@@ -119,16 +119,64 @@ def pagina_autorizacao(
 ):
     _validar_cliente(client_id, redirect_uri, response_type, code_challenge_method)
     _validar_desafio_pkce(code_challenge)
+    client_id_html, redirect_uri_html, challenge_html, state_html = map(
+        escape, (client_id, redirect_uri, code_challenge, state)
+    )
     return HTMLResponse(
-        """<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Entrar</title>
-<h1>Entrar na Identidade</h1><form method="post" action="/v1/oauth/entrar">
-<label>E-mail <input name="email" type="email" required autocomplete="username"></label>
-<label>Senha <input name="senha" type="password" required autocomplete="current-password"></label>
-<input type="hidden" name="client_id" value="%s"><input type="hidden" name="redirect_uri" value="%s">
-<input type="hidden" name="response_type" value="code"><input type="hidden" name="code_challenge" value="%s">
-<input type="hidden" name="code_challenge_method" value="S256"><input type="hidden" name="state" value="%s">
-<button type="submit">Entrar</button></form></html>"""
-        % tuple(map(escape, (client_id, redirect_uri, code_challenge, state)))
+        """<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ed1b2f">
+  <title>Entrar | Zeppel</title>
+  <style>
+    :root { color-scheme: light; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #202124; background: #f7f5f4; }
+    * { box-sizing: border-box; }
+    body { min-height: 100vh; margin: 0; background: #f7f5f4; }
+    .topbar { min-height: 78px; padding: 18px clamp(20px, 7vw, 96px); display: flex; align-items: center; gap: 24px; color: #fff; background: #ed1b2f; }
+    .brand { color: #fff; font-size: 30px; font-weight: 850; letter-spacing: -1.5px; text-decoration: none; }
+    .tagline { margin: 0; font-size: 15px; }
+    main { min-height: calc(100vh - 78px); display: grid; place-items: start center; padding: clamp(40px, 9vh, 90px) 20px; }
+    .card { width: min(100%, 480px); padding: clamp(26px, 5vw, 40px); border: 1px solid #e7e1de; border-radius: 20px; background: #fff; box-shadow: 0 16px 48px rgb(32 33 36 / 8%); }
+    h1 { margin: 0 0 10px; font-size: clamp(27px, 5vw, 34px); letter-spacing: -1px; }
+    .intro { margin: 0 0 28px; color: #68636a; line-height: 1.55; }
+    .field { display: grid; gap: 8px; margin: 18px 0; }
+    label { font-size: 14px; font-weight: 700; }
+    input { width: 100%; min-height: 50px; padding: 12px 14px; border: 1px solid #d7ceca; border-radius: 11px; background: #fff; color: #202124; font: inherit; }
+    input:focus { outline: 3px solid rgb(237 27 47 / 18%); border-color: #ed1b2f; }
+    button { width: 100%; min-height: 54px; margin-top: 10px; border: 0; border-radius: 999px; color: #fff; background: #ed1b2f; font: inherit; font-weight: 800; cursor: pointer; }
+    button:hover { background: #d91528; }
+    .footnote { margin: 20px 0 0; color: #746e73; font-size: 13px; line-height: 1.5; text-align: center; }
+    @media (max-width: 520px) { .topbar { min-height: 70px; gap: 14px; } .brand { font-size: 27px; } .tagline { font-size: 13px; } main { min-height: calc(100vh - 70px); padding-top: 42px; } }
+  </style>
+</head>
+<body>
+  <header class="topbar"><a class="brand" href="#" aria-label="Zeppel">zeppel</a><p class="tagline">Lojas, entregas e pedidos de Garanhuns</p></header>
+  <main>
+    <section class="card" aria-labelledby="titulo-login">
+      <h1 id="titulo-login">Entrar na sua conta</h1>
+      <p class="intro">Acesse sua conta com segurança para continuar.</p>
+      <form method="post" action="/v1/oauth/entrar">
+        <div class="field"><label for="email">E-mail</label><input id="email" name="email" type="email" required autocomplete="username" autofocus></div>
+        <div class="field"><label for="senha">Senha</label><input id="senha" name="senha" type="password" required autocomplete="current-password"></div>
+        <input type="hidden" name="client_id" value="__OAUTH_CLIENT_ID__">
+        <input type="hidden" name="redirect_uri" value="__OAUTH_REDIRECT_URI__">
+        <input type="hidden" name="response_type" value="code">
+        <input type="hidden" name="code_challenge" value="__OAUTH_CODE_CHALLENGE__">
+        <input type="hidden" name="code_challenge_method" value="S256">
+        <input type="hidden" name="state" value="__OAUTH_STATE__">
+        <button type="submit">Entrar com sua conta</button>
+      </form>
+      <p class="footnote">Sua senha é validada pela Identidade e não é compartilhada com o aplicativo.</p>
+    </section>
+  </main>
+</body>
+</html>"""
+        .replace("__OAUTH_CLIENT_ID__", client_id_html)
+        .replace("__OAUTH_REDIRECT_URI__", redirect_uri_html)
+        .replace("__OAUTH_CODE_CHALLENGE__", challenge_html)
+        .replace("__OAUTH_STATE__", state_html)
     )
 
 

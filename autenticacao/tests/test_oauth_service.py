@@ -82,7 +82,7 @@ def test_refresh_desconhecido_retorna_401():
 def test_revogar_token_persiste_revogacao_da_familia():
     registro = SimpleNamespace(sessao_id=uuid4(), id=uuid4())
     db = FakeDB()
-    db.resultados_scalar = [registro.sessao_id, registro.id]
+    db.resultados_scalar = [registro.sessao_id, None, registro.id]
     assert service.revogar(db, "refresh-valido") == {}
     assert db.commits == 1
 
@@ -90,7 +90,7 @@ def test_revogar_token_persiste_revogacao_da_familia():
 def test_revogar_access_token_usa_sessao_e_persiste_familia(monkeypatch):
     sessao_id = uuid4()
     db = FakeDB()
-    db.resultados_scalar = [None, uuid4()]
+    db.resultados_scalar = [None, None, uuid4()]
     monkeypatch.setattr(
         service,
         "_decodificar_access_token",
@@ -365,7 +365,11 @@ def test_recusa_perfil_antes_de_consultar_rbac(monkeypatch, perfil, codigo):
 
 def test_emitir_par_cria_refresh_e_access(monkeypatch):
     conta_id, sessao_id = uuid4(), uuid4()
-    monkeypatch.setattr(service, "_novo_refresh", lambda *_args: ("refresh", SimpleNamespace(sessao_id=sessao_id)))
+    monkeypatch.setattr(
+        service,
+        "_novo_refresh",
+        lambda *_args, **_kwargs: ("refresh", SimpleNamespace(sessao_id=sessao_id)),
+    )
     monkeypatch.setattr(service, "emitir_access_token", lambda *args, **kwargs: (args, kwargs))
     resultado = service.emitir_par(FakeDB(), conta_id, "ADMIN", "app", "api")
     assert resultado["refresh_token"] == "refresh"

@@ -12,7 +12,7 @@ from src.core.config import Settings
 from src.core.security import gerar_hash_senha
 from src.modules.credenciais.repository import RepositorioCredenciais
 from src.modules.recuperacao_senha.models import RedefinicaoSenha
-from src.modules.sessoes.models import CodigoAutorizacao, SessaoRefresh
+from src.modules.sessoes.models import CodigoAutorizacao, SessaoRefresh, SessaoSSO
 
 LIMITE_PEDIDOS = 5
 JANELA_PEDIDOS = timedelta(minutes=15)
@@ -127,6 +127,11 @@ def redefinir_senha(db: Session, token: str, nova_senha: str) -> None:
             RedefinicaoSenha.expira_em > agora,
         )
         .values(expira_em=agora)
+    )
+    db.execute(
+        update(SessaoSSO)
+        .where(SessaoSSO.conta_id == conta_id, SessaoSSO.revogado_em.is_(None))
+        .values(revogado_em=agora)
     )
     db.execute(
         update(SessaoRefresh)

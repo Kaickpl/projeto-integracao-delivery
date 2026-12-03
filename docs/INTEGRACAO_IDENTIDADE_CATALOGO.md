@@ -1,8 +1,8 @@
 # Integração Identidade × Catálogo
 
 **Ambiente:** staging
-**Atualizado em:** 29/11/2026
-**Status:** contrato da Identidade documentado; aguardamos confirmações do Catálogo e teste integrado com a API deles.
+**Atualizado em:** 03/12/2026
+**Status:** Auth implementa SSO de navegador com Authorization Code + PKCE; falta o Catálogo implementar/testar sua rota de entrada e concluir o fluxo integrado.
 
 Este documento descreve como o Catálogo pode identificar e autorizar uma pessoa usuária nas rotas de restaurante. O Catálogo continua responsável pelos restaurantes, cardápios, pela relação de propriedade e por decidir quais operações cada papel pode executar.
 
@@ -11,6 +11,7 @@ Este documento descreve como o Catálogo pode identificar e autorizar uma pessoa
 | Serviço | Endereço |
 |---|---|
 | Front da Identidade para teste | <https://front-delivery-identidade.pages.dev/> |
+| Front do Catálogo | <https://catalogo-delivery.onrender.com> |
 | Auth | <https://identidade-auth-staging.onrender.com> |
 | Perfis | <https://identidade-perfis-staging.onrender.com> |
 | Autorização/RBAC | <https://identidade-rbac-staging.onrender.com> |
@@ -19,7 +20,7 @@ Este documento descreve como o Catálogo pode identificar e autorizar uma pessoa
 | OpenAPI Perfis | <https://identidade-perfis-staging.onrender.com/docs> |
 | OpenAPI Autorização/RBAC | <https://identidade-rbac-staging.onrender.com/docs> |
 
-O `iss` esperado em staging é `https://identidade-auth-staging.onrender.com`. A audiência padrão no código é `delivery-api`; antes da integração, confirmaremos o valor efetivamente configurado no Auth de staging (`JWT_AUDIENCE`).
+O `iss` esperado em staging é `https://identidade-auth-staging.onrender.com`. A audiência de tokens de usuário configurada em staging é `delivery-api`.
 
 ## Dados de identidade no access token
 
@@ -36,7 +37,7 @@ Claims relevantes do token:
 | `sub` | UUID da conta na Identidade; corresponde ao ID do perfil. |
 | `role` | Papel atual no momento da emissão: `CLIENTE`, `LOJA`, `ENTREGADOR` ou `ADMIN`. |
 | `iss` | Emissor Auth da Identidade. |
-| `aud` | API destinatária, configurada por ambiente. Valor padrão: `delivery-api`; confirmar o valor de staging antes de validar. |
+| `aud` | API destinatária, configurada por ambiente. Valor atual no staging: `delivery-api`. |
 | `iat`, `exp`, `jti` | Emissão, expiração e identificador do token. |
 
 Os tokens de usuário são assinados com RS256, publicados para validação em JWKS e têm validade de 25 minutos. O token não deve ser usado como fonte de nome, e-mail ou outros dados cadastrais: o Catálogo precisa somente do UUID (`sub`) e do papel (`role`) para este fluxo.
@@ -68,13 +69,23 @@ O endpoint retorna permissões cadastradas pela Identidade. A política específ
 
 ## Login de usuário
 
-O login de pessoa usa Authorization Code + PKCE. Não existe grant de senha para o Catálogo ou para o seu worker. Para um teste manual, pode-se usar o Front de staging da Identidade com uma conta ativa; para integrar o Front do Catálogo, precisamos registrar o callback exato que esse Front usará no Auth.
+O login de pessoa usa Authorization Code + PKCE. Não existe grant de senha para o Catálogo ou para o seu worker. Para um teste manual, pode-se usar o Front de staging da Identidade com uma conta ativa.
 
-O Auth atualmente aceita o `client_id` configurado como `OAUTH_CLIENT_ID` (em staging, conferir se é `delivery-app`) e uma lista de callbacks permitidos. Se o Catálogo usar o mesmo cliente OAuth, podemos adicionar o callback dele à lista. Se precisar de um `client_id` independente, isso exige suportar/provisionar um cliente OAuth separado; não presumir que qualquer `client_id` funcionará.
+O Auth de staging aceita `client_id=delivery-app` e o callback `https://catalogo-delivery.onrender.com/oauth/callback`, informado pela equipe e registrado no deploy. Um cliente OAuth separado não está habilitado; o Catálogo deve usar `delivery-app` para este teste ou combinar conosco a ampliação da configuração.
+
+### SSO da Identidade para o Catálogo
+
+Após autenticar uma vez na Identidade, o Auth mantém no navegador uma sessão SSO de até 7 dias, em cookie `HttpOnly`, `Secure`, `SameSite=Lax` e host-only do domínio do Auth. O cookie não é enviado ao Catálogo e não contém access token. Ele só permite que o navegador volte ao Auth sem digitar a senha.
+
+A equipe do Catálogo informou que usará `https://catalogo-delivery.onrender.com/entrar?origem=perfil` como rota de entrada: se a sessão própria do Catálogo estiver ativa, abre a home; se não, inicia Authorization Code + PKCE. Quando o Auth já tiver a sessão SSO, ele retorna um código novo ao callback registrado; o Catálogo troca esse código com seu verificador PKCE e cria sua própria sessão/tokens. O Catálogo continua responsável por guardar seus tokens e por manter a sessão própria.
+
+O Auth cria a sessão SSO no login interativo, verifica novamente status e papel em Perfis/RBAC ao reutilizá-la, e revoga a sessão SSO e os refresh tokens ligados a ela no logout. Trocar a senha também encerra as sessões SSO da conta. O SSO só estará disponível depois de aplicar a nova migração do Auth no banco e fazer o redeploy.
 
 ## CORS e callback
 
-Envie à Identidade:
+Confirme no Render que `CORS_ORIGENS_PERMITIDAS` do Auth contém `https://catalogo-delivery.onrender.com`. A navegação top-level para o Auth e o envio do formulário de login não dependem de CORS; CORS é necessário para as chamadas `fetch` do Catálogo aos metadados e aos endpoints de token/revogação. O callback informado pela equipe é `https://catalogo-delivery.onrender.com/oauth/callback`.
+
+Para outros ambientes, envie à Identidade:
 
 - a origem exata do Front do Catálogo, por exemplo `https://catalogo-exemplo.pages.dev` (sem caminho final);
 - a URL de callback OAuth completa, por exemplo `https://catalogo-exemplo.pages.dev/oauth/callback`.
@@ -103,9 +114,10 @@ O Catálogo pode manter o formato de erro comum do projeto, `{"erro": true, "men
 1. Aceite de `sub` como UUID no lugar de `Long` para `ownerUserId`.
 2. Aceite de `role=LOJA` como requisito para cadastrar restaurante e confirmação de que propriedade será checada no Catálogo.
 3. Confirmação de que o Catálogo adotará validação online pelo `POST /v1/tokens/validar`, ou solicitação para alinhar outra estratégia. Validar somente por JWKS não detecta logout nem mudança de papel até o token expirar.
-4. Valor final de `aud` aceito no ambiente de staging/compartilhado, após conferência de `JWT_AUDIENCE` no Render.
-5. Origem exata do Front e callback OAuth completo.
-6. Teste integrado do fluxo: login de uma conta `LOJA`, chamada a uma rota protegida do Catálogo, rejeição sem token/para papel inadequado e verificação de propriedade do restaurante.
+4. Confirmação de `aud=delivery-api` para tokens de usuário no staging.
+5. Confirmação do uso de `client_id=delivery-app` no fluxo do Catálogo.
+6. Implementação e teste da rota `/entrar?origem=perfil` com sessão própria do Catálogo e, sem ela, início de Authorization Code + PKCE, troca do código e retorno à home.
+7. Teste integrado do fluxo: login de uma conta `LOJA`, chamada a uma rota protegida do Catálogo, rejeição sem token/para papel inadequado e verificação de propriedade do restaurante.
 
 ## O que não faz parte deste fluxo
 

@@ -1,6 +1,6 @@
 # Contrato OAuth 2.0 e tokens — Identidade
 
-**Estado:** Authorization Code + PKCE, refresh, revogação, introspecção e JWKS estão implementados. Client Credentials está implementado e desativado por padrão; está habilitado no staging para o cliente de teste do Financeiro. A emissão M2M e a leitura de perfil foram testadas manualmente no Postman; falta o teste pelo worker real e a confirmação formal dos detalhes do contrato pelo Financeiro.
+**Estado:** Authorization Code + PKCE, refresh, revogação, introspecção, JWKS e SSO de navegador estão implementados no código. Client Credentials está implementado e desativado por padrão; está habilitado no staging para o cliente de teste do Financeiro. A emissão M2M e a leitura de perfil foram testadas manualmente no Postman; falta o teste pelo worker real e a confirmação formal dos detalhes do contrato pelo Financeiro.
 
 ## URLs publicadas de staging
 
@@ -15,7 +15,7 @@
 | Swagger Perfis | <https://identidade-perfis-staging.onrender.com/docs> |
 | Swagger Autorização/RBAC | <https://identidade-rbac-staging.onrender.com/docs> |
 
-O issuer (`iss`) publicado do Auth é `https://identidade-auth-staging.onrender.com`. Para tokens de usuário, o código usa `delivery-api` como audiência padrão (`JWT_AUDIENCE`); confirme o valor efetivo configurado no Render antes de fechar esse contrato com os consumidores. Para o token M2M do Financeiro, o `resource`/`aud` de staging é `https://identidade-perfis-staging.onrender.com` e o escopo testado é `perfis:ler`.
+O issuer (`iss`) publicado do Auth é `https://identidade-auth-staging.onrender.com`. Para tokens de usuário, a audiência configurada em staging é `delivery-api`. Para o token M2M do Financeiro, o `resource`/`aud` de staging é `https://identidade-perfis-staging.onrender.com` e o escopo testado é `perfis:ler`.
 
 Esses endereços são de staging e não substituem os exemplos locais. Para executar localmente, siga os `.env.example` e [Integração local](../../docs/INTEGRACAO_LOCAL.md), usando as URLs e callbacks locais apropriados.
 
@@ -58,6 +58,14 @@ Usar Authorization Code com PKCE. O login pode começar de dois jeitos, e os doi
 - **Página hospedada pelo Auth.** `GET /v1/oauth/autorizar` mostra um formulário mínimo que envia para o mesmo `POST /v1/oauth/entrar` e redireciona o navegador para a `redirect_uri`.
 
 A senha só é enviada a `POST /v1/oauth/entrar`. O grant Resource Owner Password Credentials (`grant_type=password`) continua fora do endpoint de tokens: o código emitido no login só é trocado com o verificador PKCE de quem o pediu.
+
+### SSO do navegador com o Catálogo
+
+Após um login interativo bem-sucedido, o Auth cria uma sessão SSO com validade fixa de 7 dias e define o cookie `identidade_sso`. O cookie é host-only do Auth, `HttpOnly`, `Secure` e `SameSite=Lax`; o valor bruto é aleatório e o PostgreSQL armazena somente seu hash. O prazo não é renovado por uso.
+
+Quando o navegador chega novamente a `GET /v1/oauth/autorizar` com o cookie válido, o Auth confere de novo se a conta está ativa em Perfis e obtém o papel atual do RBAC. Se estiver tudo válido, emite um novo código de uso único vinculado à sessão SSO e redireciona para o callback registrado, sem pedir a senha. O código continua protegido por PKCE, `state`, cliente e callback autorizados. A troca de senha revoga sessões SSO; logout de um token vinculado encerra a sessão SSO e revoga as famílias de tokens emitidas a partir dela.
+
+Para o staging do Catálogo, a entrada informada pela equipe é `https://catalogo-delivery.onrender.com/entrar?origem=perfil`, e o callback registrado é `https://catalogo-delivery.onrender.com/oauth/callback`. O Catálogo precisa iniciar Authorization Code + PKCE quando não tiver sua própria sessão e trocar o código pelos próprios tokens. O Auth de staging aceita atualmente `client_id=delivery-app`; se o Catálogo precisar de um `client_id` separado, será necessário ampliar a configuração antes do teste.
 
 No INT-01, `POST /v1/oauth/entrar` verifica e-mail e senha. Depois lê
 `conta_id`, `status` e `identidade_pronta` de Perfis antes de consultar o
@@ -150,8 +158,10 @@ Os caminhos da API são o contrato em português. Os caminhos `/.well-known/jwks
 
 - Refresh token é opaco, aleatório, rotativo e de uso único; armazenar no banco apenas hash/identificador não reversível e estado da família de sessão.
 - **Prazo provisório do refresh token:** 7 dias. A equipe pode alterar este prazo ao revisar a proposta.
+- A sessão SSO do navegador tem validade fixa de 7 dias, armazenada no Auth; não é o access token nem é enviada ao Catálogo. O cookie serve apenas para o navegador retornar ao Auth sem digitar a senha de novo.
 - Reutilização de refresh token já rotacionado revoga a família de sessão e exige novo login.
 - Logout revoga a família inteira da sessão, incluindo tokens de refresh anteriores, o refresh atual e o access token associado. O endpoint aceita `token` e um `token_type_hint` opcional em formulário RFC 7009; a indicação não altera a resposta idempotente.
+- Se a família de tokens estiver vinculada a uma sessão SSO, o logout também invalida o cookie no servidor e revoga os tokens emitidos por aquela sessão SSO. A senha nova encerra todas as sessões SSO da conta.
 - Login e refresh consultam o status atual no serviço Perfis por `conta_id` (INT-01). Só `ATIVO` recebe tokens. Conta pendente/suspensa recebe `403`; indisponibilidade de Perfis resulta em `503`, sem emissão/renovação.
 - Logout revoga a sessão/família de refresh no PostgreSQL compartilhado antes de responder sucesso. A introspecção retorna `active: false` para tokens/sessões revogados. Se o banco falhar, Auth responde `503` e não confirma o logout.
 - Antes de autorizar uma requisição protegida, consumidores consultam `POST /v1/tokens/validar` no RBAC com o access token do usuário. RBAC consulta a introspecção autenticada do Auth; token inválido, expirado, revogado ou com papel desatualizado resulta em `401`. Indisponibilidade do Auth ou do banco RBAC resulta em `503` (falha fechada).
@@ -178,7 +188,7 @@ Um evento de auditoria ou notificação de revogação poderá ser combinado fut
 ## Pendências de integração
 
 1. **Financeiro:** confirmar formalmente `resource`/`aud`, escopo `perfis:ler`, resposta `id`/`nome`/`email` e estratégia local via JWKS; executar um teste pelo worker real. A emissão de token e a consulta de perfil já passaram por teste manual no Postman em staging.
-2. **Catálogo:** confirmar `sub` UUID, `role=LOJA`, valor efetivo de `aud` de usuário no staging, origem do Front e callback OAuth; realizar teste integrado. Veja [Integração Identidade × Catálogo](../../docs/INTEGRACAO_IDENTIDADE_CATALOGO.md).
+2. **Catálogo:** confirmar que usará `client_id=delivery-app`, aceita `sub` UUID, `role=LOJA` e `aud=delivery-api`, e concluir o teste integrado da rota de entrada/SSO e de uma rota protegida. Conferir no Render se CORS inclui `https://catalogo-delivery.onrender.com`. Veja [Integração Identidade × Catálogo](../../docs/INTEGRACAO_IDENTIDADE_CATALOGO.md).
 3. Qualquer uso futuro de RabbitMQ precisa de contrato com os serviços participantes. RabbitMQ não é dependência para emitir ou validar tokens neste contrato.
 
 O código de Client Credentials, as migrações, os comandos de gestão e os testes estão implementados. `OAUTH_CLIENT_CREDENTIALS_ENABLED` continua `false` por padrão no código; a implantação de staging é uma exceção configurada para o teste do Financeiro. Nunca registre aqui segredos, access tokens ou credenciais de consumidores.

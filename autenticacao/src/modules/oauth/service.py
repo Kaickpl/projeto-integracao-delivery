@@ -22,10 +22,11 @@ from src.core.tokens import (
 from src.modules.credenciais.repository import RepositorioCredenciais
 from src.modules.credenciais.models import Credencial
 from src.modules.clientes_servico.repository import RepositorioClientesServico
-from src.modules.sessoes.models import CodigoAutorizacao, SessaoRefresh
+from src.modules.sessoes.models import CodigoAutorizacao, SessaoRefresh, SessaoSSO
 
 PAPEIS_VALIDOS = {"CLIENTE", "LOJA", "ENTREGADOR", "ADMIN"}
 DIAS_REFRESH = 7
+DIAS_SESSAO_SSO = 7
 LIMITE_FALHAS_LOGIN = 5
 JANELA_LOGIN = timedelta(minutes=15)
 MENSAGEM_CREDENCIAIS_INVALIDAS = "Usuário ou senha inválidos"
@@ -142,7 +143,14 @@ def emitir_token_cliente_servico(
     }
 
 
-def _novo_refresh(db: Session, conta_id: UUID, client_id: str, audience: str, sessao_id: UUID | None = None):
+def _novo_refresh(
+    db: Session,
+    conta_id: UUID,
+    client_id: str,
+    audience: str,
+    sessao_id: UUID | None = None,
+    sso_sessao_id: UUID | None = None,
+):
     agora = datetime.now(timezone.utc)
     token = secrets.token_urlsafe(48)
     registro = SessaoRefresh(
@@ -152,6 +160,7 @@ def _novo_refresh(db: Session, conta_id: UUID, client_id: str, audience: str, se
         token_hash=hashlib.sha256(token.encode()).hexdigest(),
         client_id=client_id,
         audiencia=audience,
+        sso_sessao_id=sso_sessao_id,
         expira_em=agora + timedelta(days=DIAS_REFRESH),
     )
     db.add(registro)
@@ -159,8 +168,17 @@ def _novo_refresh(db: Session, conta_id: UUID, client_id: str, audience: str, se
     return token, registro
 
 
-def emitir_par(db: Session, conta_id: UUID, role: str, client_id: str, audience: str):
-    refresh, registro = _novo_refresh(db, conta_id, client_id, audience)
+def emitir_par(
+    db: Session,
+    conta_id: UUID,
+    role: str,
+    client_id: str,
+    audience: str,
+    sso_sessao_id: UUID | None = None,
+):
+    refresh, registro = _novo_refresh(
+        db, conta_id, client_id, audience, sso_sessao_id=sso_sessao_id
+    )
     access = emitir_access_token(conta_id, role, audience, client_id, sessao_id=registro.sessao_id)
     return {"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": 1500}
 
@@ -233,6 +251,30 @@ def renovar(db: Session, token: str):
         conta_id, bloquear=True
     ) is None:
         raise HTTPException(401, "Refresh token inválido")
+    sso_sessao_id = db.scalar(
+        select(SessaoRefresh.sso_sessao_id).where(SessaoRefresh.token_hash == digest)
+    )
+    agora = datetime.now(timezone.utc)
+    sessao_sso = None
+    if sso_sessao_id is not None:
+        sessao_sso = db.scalar(
+            select(SessaoSSO)
+            .where(SessaoSSO.id == sso_sessao_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if (
+            sessao_sso is None
+            or sessao_sso.revogado_em is not None
+            or sessao_sso.expira_em <= agora
+        ):
+            if _bloquear_familia(db, sessao_id):
+                db.query(SessaoRefresh).filter(
+                    SessaoRefresh.sessao_id == sessao_id,
+                    SessaoRefresh.revogado_em.is_(None),
+                ).update({SessaoRefresh.revogado_em: agora}, synchronize_session=False)
+                db.commit()
+            raise HTTPException(401, "Sessão SSO revogada ou expirada")
     if not _bloquear_familia(db, sessao_id):
         raise HTTPException(401, "Refresh token inválido")
     registro = db.scalar(
@@ -241,7 +283,6 @@ def renovar(db: Session, token: str):
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    agora = datetime.now(timezone.utc)
     if registro is None:
         raise HTTPException(401, "Refresh token inválido")
     if registro.revogado_em is not None:
@@ -254,7 +295,6 @@ def renovar(db: Session, token: str):
         registro.revogado_em = agora
         db.commit()
         raise HTTPException(401, "Refresh token expirado")
-
     try:
         _, role = obter_status_e_papel(registro.conta_id)
     except HTTPException as exc:
@@ -266,7 +306,12 @@ def renovar(db: Session, token: str):
         raise
     registro.revogado_em = agora
     refresh, substituto = _novo_refresh(
-        db, registro.conta_id, registro.client_id, registro.audiencia, registro.sessao_id
+        db,
+        registro.conta_id,
+        registro.client_id,
+        registro.audiencia,
+        registro.sessao_id,
+        registro.sso_sessao_id,
     )
     registro.substituido_por_id = substituto.id
     access = emitir_access_token(
@@ -300,6 +345,11 @@ def remover_credencial_e_revogar_sessoes(db: Session, conta_id: UUID) -> None:
         )
         .values(revogado_em=agora)
     )
+    db.execute(
+        update(SessaoSSO)
+        .where(SessaoSSO.conta_id == conta_id, SessaoSSO.revogado_em.is_(None))
+        .values(revogado_em=agora)
+    )
     db.execute(delete(CodigoAutorizacao).where(CodigoAutorizacao.conta_id == conta_id))
     db.commit()
 
@@ -321,16 +371,37 @@ def revogar(db: Session, token: str) -> dict:
         if claims is None:
             return {}
         sessao_id = UUID(claims["sid"])
-    # Refresh e logout bloqueiam a mesma linha-âncora antes de modificar a
-    # família. Assim, um logout concorrente não deixa escapar um refresh novo.
+    sso_sessao_id = db.scalar(
+        select(SessaoRefresh.sso_sessao_id)
+        .where(SessaoRefresh.sessao_id == sessao_id)
+        .limit(1)
+    )
+    sessao_sso = None
+    if sso_sessao_id is not None:
+        sessao_sso = db.scalar(
+            select(SessaoSSO)
+            .where(SessaoSSO.id == sso_sessao_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    # Para SSO, logout e refresh bloqueiam primeiro a sessão SSO e depois a
+    # âncora da família. Sem SSO, continuam serializados pela âncora da família.
     if not _bloquear_familia(db, sessao_id):
         return {}
 
     agora = datetime.now(timezone.utc)
-    db.query(SessaoRefresh).filter(
-        SessaoRefresh.sessao_id == sessao_id,
-        SessaoRefresh.revogado_em.is_(None),
-    ).update({SessaoRefresh.revogado_em: agora}, synchronize_session=False)
+    if sso_sessao_id is not None:
+        if sessao_sso is not None and sessao_sso.revogado_em is None:
+            sessao_sso.revogado_em = agora
+        db.query(SessaoRefresh).filter(
+            SessaoRefresh.sso_sessao_id == sso_sessao_id,
+            SessaoRefresh.revogado_em.is_(None),
+        ).update({SessaoRefresh.revogado_em: agora}, synchronize_session=False)
+    else:
+        db.query(SessaoRefresh).filter(
+            SessaoRefresh.sessao_id == sessao_id,
+            SessaoRefresh.revogado_em.is_(None),
+        ).update({SessaoRefresh.revogado_em: agora}, synchronize_session=False)
     db.commit()
     return {}
 
@@ -384,24 +455,108 @@ def introspeccionar(db: Session, token: str) -> dict:
     }
 
 
-def autorizar(db: Session, email: str, senha: str, client_id: str, redirect_uri: str, challenge: str):
+def _criar_codigo_autorizacao(
+    db: Session,
+    conta_id: UUID,
+    client_id: str,
+    redirect_uri: str,
+    challenge: str,
+    sso_sessao_id: UUID | None,
+) -> str:
+    codigo = secrets.token_urlsafe(32)
+    db.add(
+        CodigoAutorizacao(
+            id=uuid4(),
+            codigo_hash=hashlib.sha256(codigo.encode()).hexdigest(),
+            conta_id=conta_id,
+            client_id=client_id,
+            redirect_uri=redirect_uri,
+            code_challenge=challenge,
+            sso_sessao_id=sso_sessao_id,
+            expira_em=datetime.now(timezone.utc) + timedelta(minutes=3),
+        )
+    )
+    return codigo
+
+
+def autorizar(
+    db: Session,
+    email: str,
+    senha: str,
+    client_id: str,
+    redirect_uri: str,
+    challenge: str,
+    token_sso: str | None = None,
+):
     config = Settings()
     if client_id != config.OAUTH_CLIENT_ID or redirect_uri not in config.oauth_redirect_uris_permitidos:
         raise HTTPException(400, "Cliente ou endereço de retorno inválido")
     credencial = _validar_credencial_para_login(db, email, senha)
     _, _role = obter_status_e_papel(credencial.conta_id)
-    codigo = secrets.token_urlsafe(32)
-    db.add(CodigoAutorizacao(
-        id=uuid4(),
-        codigo_hash=hashlib.sha256(codigo.encode()).hexdigest(),
-        conta_id=credencial.conta_id,
-        client_id=client_id,
-        redirect_uri=redirect_uri,
-        code_challenge=challenge,
-        expira_em=datetime.now(timezone.utc) + timedelta(minutes=3),
-    ))
+    sso_sessao_id = uuid4() if token_sso else None
+    if token_sso:
+        db.add(
+            SessaoSSO(
+                id=sso_sessao_id,
+                conta_id=credencial.conta_id,
+                token_hash=hashlib.sha256(token_sso.encode()).hexdigest(),
+                expira_em=datetime.now(timezone.utc) + timedelta(days=DIAS_SESSAO_SSO),
+            )
+        )
+    codigo = _criar_codigo_autorizacao(
+        db, credencial.conta_id, client_id, redirect_uri, challenge, sso_sessao_id
+    )
     credencial.falhas_login = []
     credencial.login_bloqueado_ate = None
+    db.commit()
+    return codigo
+
+
+def autorizar_sso(
+    db: Session,
+    token_sso: str,
+    client_id: str,
+    redirect_uri: str,
+    challenge: str,
+) -> str | None:
+    """Reutiliza uma sessão de navegador válida e gera um código PKCE novo."""
+    config = Settings()
+    if client_id != config.OAUTH_CLIENT_ID or redirect_uri not in config.oauth_redirect_uris_permitidos:
+        raise HTTPException(400, "Cliente ou endereço de retorno inválido")
+    if not token_sso or len(token_sso) > 512:
+        return None
+    digest = hashlib.sha256(token_sso.encode()).hexdigest()
+    sessao_identificada = db.scalar(
+        select(SessaoSSO).where(SessaoSSO.token_hash == digest)
+    )
+    if sessao_identificada is None:
+        return None
+    credencial = RepositorioCredenciais(db).buscar_por_conta_id(
+        sessao_identificada.conta_id, bloquear=True
+    )
+    if credencial is None:
+        return None
+    sessao = db.scalar(
+        select(SessaoSSO)
+        .where(
+            SessaoSSO.id == sessao_identificada.id,
+            SessaoSSO.token_hash == digest,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if sessao is None or sessao.revogado_em is not None:
+        return None
+    agora = datetime.now(timezone.utc)
+    if sessao.expira_em <= agora:
+        sessao.revogado_em = agora
+        db.commit()
+        return None
+    obter_status_e_papel(sessao.conta_id)
+    codigo = _criar_codigo_autorizacao(
+        db, sessao.conta_id, client_id, redirect_uri, challenge, sessao.id
+    )
+    sessao.ultimo_uso_em = agora
     db.commit()
     return codigo
 
@@ -426,10 +581,29 @@ def trocar_codigo(db: Session, codigo: str, verifier: str, client_id: str, redir
     agora = _hora_decisao(db)
     if registro.expira_em <= agora:
         raise HTTPException(400, "Código de autorização inválido ou expirado")
+    if registro.sso_sessao_id is not None:
+        sessao_sso = db.scalar(
+            select(SessaoSSO)
+            .where(SessaoSSO.id == registro.sso_sessao_id)
+            .with_for_update()
+        )
+        if (
+            sessao_sso is None
+            or sessao_sso.revogado_em is not None
+            or sessao_sso.expira_em <= agora
+        ):
+            raise HTTPException(400, "Código de autorização inválido ou expirado")
     if credencial is None or _login_bloqueado(credencial, agora):
         raise HTTPException(401, MENSAGEM_CREDENCIAIS_INVALIDAS)
     _, role = obter_status_e_papel(registro.conta_id)
     registro.usado_em = agora
-    resposta = emitir_par(db, registro.conta_id, role, client_id, config.JWT_AUDIENCE)
+    resposta = emitir_par(
+        db,
+        registro.conta_id,
+        role,
+        client_id,
+        config.JWT_AUDIENCE,
+        registro.sso_sessao_id,
+    )
     db.commit()
     return resposta

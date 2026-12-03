@@ -226,5 +226,5 @@ def test_redefinir_troca_senha_limpa_bloqueio_e_revoga(credenciais):
     assert credencial.senha_hash == "hash:nova-senha"
     assert (credencial.falhas_login, credencial.login_bloqueado_ate) == ([], None)
     assert registro.usado_em == AGORA
-    # Outros pedidos, sessões de refresh e códigos de autorização da conta.
-    assert (db.commits, len(db.execucoes)) == (1, 3)
+    # Outros pedidos, sessões SSO/refresh e códigos de autorização da conta.
+    assert (db.commits, len(db.execucoes)) == (1, 4)

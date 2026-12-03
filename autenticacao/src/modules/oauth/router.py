@@ -6,7 +6,7 @@ from html import escape
 from uuid import UUID
 from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit, urlunsplit
 
-from fastapi import APIRouter, Depends, Form, Header, HTTPException, Query, Security
+from fastapi import APIRouter, Depends, Form, Header, HTTPException, Query, Request, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy.exc import SQLAlchemyError
@@ -21,6 +21,8 @@ from src.core.config import Settings
 from src.modules.credenciais.repository import RepositorioCredenciais
 
 router = APIRouter(prefix="/v1", tags=["OAuth e autenticação"])
+COOKIE_SESSAO_SSO = "identidade_sso"
+COOKIE_SESSAO_SSO_PATH = "/v1/oauth/autorizar"
 
 
 class IntrospeccaoRequest(BaseModel):
@@ -90,6 +92,25 @@ def _validar_desafio_pkce(challenge: str) -> None:
         raise HTTPException(400, "Desafio PKCE inválido")
 
 
+def _redirecionar_com_codigo(redirect_uri: str, codigo: str, state: str) -> RedirectResponse:
+    parsed = urlsplit(redirect_uri)
+    query = [
+        (chave, valor)
+        for chave, valor in parse_qsl(parsed.query, keep_blank_values=True)
+        if chave not in {"code", "state"}
+    ]
+    query.extend((("code", codigo), ("state", state)))
+    return RedirectResponse(
+        url=urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query), parsed.fragment)),
+        status_code=303,
+        headers={
+            "Cache-Control": "no-store",
+            "Pragma": "no-cache",
+            "Referrer-Policy": "no-referrer",
+        },
+    )
+
+
 def _extrair_client_secret_basic(authorization: str | None) -> tuple[str, str] | None:
     esquema, separador, valor = (authorization or "").partition(" ")
     if esquema.lower() != "basic" or not separador or not valor.strip():
@@ -110,19 +131,34 @@ def _extrair_client_secret_basic(authorization: str | None) -> tuple[str, str] |
 
 @router.get("/oauth/autorizar", response_class=HTMLResponse)
 def pagina_autorizacao(
+    request: Request,
     client_id: str,
     redirect_uri: str,
     response_type: str,
     code_challenge: str = Query(min_length=43, max_length=128),
     code_challenge_method: str = "S256",
     state: str = Query(min_length=1, max_length=256),
+    db: Session = Depends(get_db),
 ):
     _validar_cliente(client_id, redirect_uri, response_type, code_challenge_method)
     _validar_desafio_pkce(code_challenge)
+    limpar_cookie_sso = False
+    token_sso = request.cookies.get(COOKIE_SESSAO_SSO)
+    if token_sso:
+        try:
+            codigo_sso = service.autorizar_sso(
+                db, token_sso, client_id, redirect_uri, code_challenge
+            )
+        except SQLAlchemyError:
+            db.rollback()
+            raise HTTPException(503, "Serviço de autenticação indisponível") from None
+        if codigo_sso:
+            return _redirecionar_com_codigo(redirect_uri, codigo_sso, state)
+        limpar_cookie_sso = True
     client_id_html, redirect_uri_html, challenge_html, state_html = map(
         escape, (client_id, redirect_uri, code_challenge, state)
     )
-    return HTMLResponse(
+    resposta = HTMLResponse(
         """<!doctype html>
 <html lang="pt-BR">
 <head>
@@ -178,6 +214,17 @@ def pagina_autorizacao(
         .replace("__OAUTH_CODE_CHALLENGE__", challenge_html)
         .replace("__OAUTH_STATE__", state_html)
     )
+    resposta.headers["Cache-Control"] = "no-store"
+    resposta.headers["Referrer-Policy"] = "no-referrer"
+    if limpar_cookie_sso:
+        resposta.delete_cookie(
+            COOKIE_SESSAO_SSO,
+            path=COOKIE_SESSAO_SSO_PATH,
+            secure=True,
+            httponly=True,
+            samesite="lax",
+        )
+    return resposta
 
 
 @router.post("/oauth/entrar")
@@ -194,20 +241,21 @@ def entrar(
 ):
     _validar_cliente(client_id, redirect_uri, response_type, code_challenge_method)
     _validar_desafio_pkce(code_challenge)
+    token_sso = secrets.token_urlsafe(32)
     codigo = service.autorizar(
-        db, email, senha, client_id, redirect_uri, code_challenge
+        db, email, senha, client_id, redirect_uri, code_challenge, token_sso
     )
-    parsed = urlsplit(redirect_uri)
-    query = [
-        (chave, valor)
-        for chave, valor in parse_qsl(parsed.query, keep_blank_values=True)
-        if chave not in {"code", "state"}
-    ]
-    query.extend((("code", codigo), ("state", state)))
-    return RedirectResponse(
-        url=urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query), parsed.fragment)),
-        status_code=303,
+    resposta = _redirecionar_com_codigo(redirect_uri, codigo, state)
+    resposta.set_cookie(
+        COOKIE_SESSAO_SSO,
+        token_sso,
+        max_age=service.DIAS_SESSAO_SSO * 24 * 60 * 60,
+        path=COOKIE_SESSAO_SSO_PATH,
+        secure=True,
+        httponly=True,
+        samesite="lax",
     )
+    return resposta
 
 
 @router.post(

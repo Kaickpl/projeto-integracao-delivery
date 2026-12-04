@@ -24,6 +24,7 @@ class RedefinicaoSenha(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     expira_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    enviado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     usado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (Index("ix_redefinicoes_senha_conta", "conta_id", "criado_em"),)

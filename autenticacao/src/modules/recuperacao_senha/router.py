@@ -1,14 +1,16 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.responses import Response
 
-from src.core.config import Settings
 from src.core.database import get_db
 from src.modules.recuperacao_senha import service
 
-router = APIRouter(prefix="/v1/senha", tags=["Troca de senha"])
+router = APIRouter(prefix="/v1/senha", tags=["Recuperação de senha"])
+
+
+MENSAGEM_PEDIDO = "Se o e-mail estiver cadastrado, enviaremos um link para redefinir a senha."
 
 
 class PedidoTroca(BaseModel):
@@ -23,8 +25,7 @@ class PedidoTroca(BaseModel):
 
 
 class PedidoAceito(BaseModel):
-    token: str
-    expira_em_minutos: int
+    mensagem: str = Field(examples=[MENSAGEM_PEDIDO])
 
 
 class NovaSenha(BaseModel):
@@ -39,27 +40,31 @@ class ErroTroca(BaseModel):
 
 @router.post(
     "/esqueci",
+    status_code=202,
     response_model=PedidoAceito,
-    summary="Começar a troca de senha pelo e-mail",
+    summary="Pedir um link de redefinição de senha",
     description=(
-        "Versão simplificada para o projeto da disciplina, sem envio de e-mail: se o "
-        "e-mail tiver conta, devolve um token de uso único para POST /v1/senha/redefinir, "
-        "válido por SENHA_RECUPERACAO_MINUTOS. Quem sabe o e-mail de uma conta consegue "
-        "trocar a senha dela. Até 5 pedidos por conta a cada 15 minutos."
+        "Responde com a mesma mensagem para e-mails cadastrados, desconhecidos ou no limite. "
+        "O link de uso único é enviado somente ao e-mail cadastrado. A validade padrão é de "
+        "10 minutos e o limite é de 5 pedidos por conta em 15 minutos."
     ),
-    responses={
-        404: {"model": ErroTroca, "description": "Não há conta com este e-mail"},
-        429: {"model": ErroTroca, "description": "Muitos pedidos para a mesma conta"},
-        503: {"model": ErroTroca, "description": "Banco indisponível"},
-    },
+    responses={503: {"model": ErroTroca, "description": "Banco indisponível"}},
 )
-def esqueci_senha(dados: PedidoTroca, db: Session = Depends(get_db)):
+def esqueci_senha(
+    dados: PedidoTroca,
+    tarefas: BackgroundTasks,
+    resposta: Response,
+    db: Session = Depends(get_db),
+) -> PedidoAceito:
     try:
-        token = service.solicitar_redefinicao(db, str(dados.email))
+        pedido = service.solicitar_redefinicao(db, str(dados.email))
     except SQLAlchemyError:
         db.rollback()
         raise HTTPException(503, "Serviço de autenticação indisponível") from None
-    return {"token": token, "expira_em_minutos": Settings().SENHA_RECUPERACAO_MINUTOS}
+    if pedido is not None:
+        tarefas.add_task(service.enviar_link_por_email, pedido)
+    resposta.headers["Cache-Control"] = "no-store"
+    return PedidoAceito(mensagem=MENSAGEM_PEDIDO)
 
 
 @router.post(
@@ -67,12 +72,12 @@ def esqueci_senha(dados: PedidoTroca, db: Session = Depends(get_db)):
     status_code=204,
     summary="Definir a nova senha",
     description=(
-        "Troca a senha com o token de POST /v1/senha/esqueci, encerra o pedido e os "
+        "Troca a senha com o token do link recebido por e-mail, encerra o pedido e os "
         "demais abertos, limpa o bloqueio por tentativas e revoga todas as sessões da conta."
     ),
     responses={
         400: {"model": ErroTroca, "description": "Pedido inválido, usado ou expirado"},
-        422: {"description": "Senha fora das regras; a resposta omite os valores enviados"},
+        422: {"description": "Campos fora das regras, com os valores enviados omitidos"},
         503: {"model": ErroTroca, "description": "Banco indisponível"},
     },
 )

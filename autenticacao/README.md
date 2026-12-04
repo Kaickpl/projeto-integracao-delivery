@@ -20,14 +20,18 @@ O access token de usuário usa `typ=at+jwt`, `kid`, `iss`, `sub` UUID, `aud`, `i
 
 O access token M2M tem validade configurável de 1 a 15 minutos (10 por padrão), `sub=servico:<client_id>`, `client_id` e `scope`; não contém `role`, `sid`, claims pessoais nem refresh token. A validade curta limita o tempo de uso de tokens já emitidos: desativar ou rotacionar um cliente impede novas emissões, mas tokens existentes podem ser aceitos até expirar. Consumidores que exijam revogação imediata devem consultar a decisão de escopos no RBAC em cada operação protegida. O RBAC valida assinatura por JWKS e compara os escopos com a política atual em `POST /v1/tokens/servico/validar`.
 
-## Troca de senha (versão simplificada)
+## Recuperação de senha
 
-- `POST /v1/senha/esqueci` recebe o e-mail. Se houver conta, devolve um token de uso único, válido por `SENHA_RECUPERACAO_MINUTOS` (10 por padrão); se não houver, `404`. O banco guarda só o hash do token; um pedido novo invalida os anteriores; há no máximo 5 pedidos por conta a cada 15 minutos.
-- `POST /v1/senha/redefinir` troca a senha com o token, limpa o bloqueio por tentativas e revoga todas as sessões da conta. Token inválido, usado ou vencido recebe `400`.
+- `POST /v1/senha/esqueci` recebe o e-mail e responde `202` com a mesma mensagem
+  para cadastro existente, endereço desconhecido ou limite atingido.
+- O SMTP recebe um link de uso único destinado ao endereço da credencial. O Auth
+  armazena o hash do token e limita os envios a 5 por conta em 15 minutos.
+  Uma falha de envio libera a vaga e preserva a senha e o último link válido.
+- `POST /v1/senha/redefinir` recebe o token do link e a nova senha. Responde
+  `204` e encerra os pedidos, o bloqueio de login e as sessões da conta.
+  Token desconhecido, usado ou expirado recebe `400`.
 
-Não há envio de e-mail: é uma simplificação para o projeto da disciplina. Quem souber o e-mail de uma conta consegue trocar a senha dela, e a rota revela se o e-mail está cadastrado. Para uso real, a troca precisa voltar a exigir uma prova de posse, como um link enviado ao e-mail.
-
-O grant de senha (`password`) não é aceito no endpoint de tokens. A senha é enviada apenas a `/v1/oauth/entrar`, e o código emitido ali só é trocado com o verificador PKCE. Client Credentials fica desativado por padrão até o aceite do contrato pelos consumidores. Quando habilitado, aparece nos metadados OAuth.
+O grant de senha (`password`) não é aceito no endpoint de tokens. No login, envie a senha a `/v1/oauth/entrar` e troque o código com o verificador PKCE. Client Credentials fica desativado por padrão até o aceite do contrato pelos consumidores. Quando habilitado, aparece nos metadados OAuth.
 
 ## Configuração
 
@@ -37,10 +41,23 @@ O grant de senha (`password`) não é aceito no endpoint de tokens. A senha é e
 4. Defina `PERFIS_URL`, `AUTORIZACAO_URL`, `OAUTH_CLIENT_ID`, `OAUTH_REDIRECT_URI`, `OAUTH_REDIRECT_URIS`, `CORS_ORIGENS_PERMITIDAS`, `JWT_ISSUER` e `JWT_AUDIENCE` conforme o ambiente. As listas de callbacks e origens usam valores separados por vírgula e devem conter URLs exatas, sem curingas. No RBAC, configure `AUTHENTICACAO_URL` e `AUTHENTICACAO_SERVICE_TOKEN` para a introspecção online.
 
 O CORS do Auth atende os frontends que fazem `fetch` para os metadados OAuth, troca/renovação de tokens e logout. A navegação para `/v1/oauth/autorizar` e o formulário `/v1/oauth/entrar` não dependem de CORS. Em desenvolvimento, o `.env.example` permite as origens `localhost:3000` e `localhost:5173`; no deploy, substitua pelas origens HTTPS publicadas. Registre todos os callbacks de cada aplicativo OAuth em `OAUTH_REDIRECT_URI` e `OAUTH_REDIRECT_URIS`.
-5. `SENHA_RECUPERACAO_MINUTOS` (1 a 120, padrão 10) é o prazo para concluir a troca de senha depois de informar o e-mail.
+5. Configure `SENHA_RECUPERACAO_URL` com a página `/redefinir-senha` do frontend.
+   `SENHA_RECUPERACAO_MINUTOS` vai de 1 a 120, com padrão 10. Em Compose, o
+   Mailpit recebe o SMTP local e exibe a caixa em `http://localhost:8025`. Em
+   homologação e produção, configure URL HTTPS, remetente e provedor em
+   `SMTP_HOST`, `SMTP_PORT`, `SMTP_SEGURANCA` (`starttls` ou `ssl`),
+   `SMTP_USUARIO` e `SMTP_SENHA`. Guarde as credenciais no ambiente.
+   Desative o rastreamento de links para essas mensagens.
 6. Mantenha `OAUTH_CLIENT_CREDENTIALS_ENABLED=false` até Financeiro, Catálogo e RBAC aprovarem o método Basic, os nomes de `resource`/escopos, `sub` e validade. `OAUTH_SERVICE_TOKEN_MINUTES` limita os tokens de serviço a no máximo 15 minutos.
 
 `PERFIS_STATUS_SERVICE_TOKEN` autentica Auth ao consultar status em Perfis. Ele deve corresponder a `INTERNAL_SERVICE_TOKEN` de Perfis. `PERFIS_SERVICE_TOKEN` autentica Perfis ao criar credenciais em Auth e deve corresponder a `AUTENTICACAO_SERVICE_TOKEN` de Perfis. Mantenha valores distintos para cada direção.
+
+Ao publicar a recuperação, retire as instâncias antigas das rotas de senha,
+aplique `alembic upgrade head` e publique Auth e frontend com o contrato novo.
+A migração expira todos os tokens anteriores e mantém o histórico do limite.
+Falhas SMTP são registradas por categoria. Sem `SMTP_HOST`, o envio falha e
+a API continua retornando a confirmação genérica. Valide a entrega na caixa
+do ambiente antes de liberar a rota ao público.
 
 O procedimento de troca de chave está em [`docs/ROTACAO_CHAVES.md`](docs/ROTACAO_CHAVES.md).
 

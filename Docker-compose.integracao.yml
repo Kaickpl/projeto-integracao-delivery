@@ -1,7 +1,19 @@
 # Pilha local descartável. Não usa os arquivos .env nem o Supabase da turma.
 name: integracao-local-teste
 
+x-recuperacao-senha: &recuperacao-senha
+  SENHA_RECUPERACAO_URL: http://localhost:3000/redefinir-senha
+  SMTP_HOST: mailpit
+  SMTP_PORT: "1025"
+  SMTP_SEGURANCA: nenhuma
+  SMTP_REMETENTE: nao-responda@example.com
+
 services:
+  mailpit:
+    image: axllent/mailpit:v1.34
+    ports:
+      - "127.0.0.1:18025:8025"
+
   preparar_chave_teste:
     build: ./autenticacao
     working_dir: /code
@@ -82,6 +94,7 @@ services:
     ports:
       - "18001:8001"
     environment:
+      <<: *recuperacao-senha
       DATABASE_URL: postgresql+psycopg://integracao_teste:integracao_teste_local@banco_integracao:5432/delivery_teste
       JWT_PRIVATE_KEY_PATH: /tmp/chaves-jwt/chave-privada.pem
       JWT_OLD_PUBLIC_KEYS_DIR: /tmp/chaves-jwt/anteriores
@@ -102,6 +115,8 @@ services:
     volumes:
       - chaves_jwt_teste:/tmp/chaves-jwt
     depends_on:
+      mailpit:
+        condition: service_started
       banco_integracao:
         condition: service_healthy
       preparar_chave_teste:
@@ -114,6 +129,7 @@ services:
     ports:
       - "18004:8001"
     environment:
+      <<: *recuperacao-senha
       DATABASE_URL: postgresql+psycopg://integracao_teste:integracao_teste_local@banco_integracao:5432/delivery_teste
       JWT_PRIVATE_KEY_PATH: /tmp/chaves-jwt/chave-privada.pem
       JWT_OLD_PUBLIC_KEYS_DIR: /tmp/chaves-jwt/anteriores
@@ -134,6 +150,8 @@ services:
     volumes:
       - chaves_jwt_teste:/tmp/chaves-jwt
     depends_on:
+      mailpit:
+        condition: service_started
       banco_integracao:
         condition: service_healthy
       preparar_chave_teste:

@@ -90,6 +90,35 @@ Todas as rotas de criação de perfil (`POST /clientes`, `/lojas`, `/entregadore
 
 No cadastro de Loja em Perfis, `valor_minimo_pedido` não é aceito nem retornado. O pedido mínimo e os demais dados comerciais do restaurante têm como fonte oficial o Catálogo.
 
+## Validar recuperação de senha no Mailpit
+
+O Mailpit da pilha de integração abre em <http://localhost:18025>. Configure
+o frontend para usar os proxies da pilha nas portas 18001 a 18003 e abra
+<http://localhost:3000>. O link do e-mail aponta para esse frontend.
+
+1. Crie uma conta ativa com e-mail de teste. Entre com a senha inicial
+   para criar uma sessão OAuth.
+2. Em `/esqueci-senha`, solicite a recuperação. Confira a mensagem genérica
+   e abra no Mailpit o link da mensagem destinada à conta.
+3. Confirme a nova senha em `/redefinir-senha`. A tela remove o fragmento
+   ao abrir e volta ao login após a redefinição.
+4. Verifique que a senha antiga recebe `401` e que a nova conclui o login
+   OAuth. Repita o acesso ao link e verifique a rejeição. Em uma aba que
+   guardava a sessão anterior, verifique a rejeição pelo RBAC.
+
+O teste automatizado usa os mesmos endereços e variáveis de integração
+acima. Com a pilha e o frontend em execução, rode em `autenticacao`:
+
+```powershell
+python -m pip install playwright
+python -m playwright install chromium
+$env:RUN_PASSWORD_RECOVERY_BROWSER = "1"
+python -m pytest tests/test_recuperacao_senha_navegador.py -q
+```
+
+Para usar um Chrome já instalado, defina `INTEGRATION_CHROME_PATH` com o
+caminho do executável e pule a instalação do Chromium.
+
 ## Encerrar e descartar o banco local
 
 ```powershell

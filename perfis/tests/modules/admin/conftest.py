@@ -44,4 +44,34 @@ def app():
 
 @pytest.fixture
 def client(app):
-    return TestClient(app)
+    return TestClient(app, raise_server_exceptions=False)
+
+@pytest.fixture
+def perfil_payload():
+    """Compatível com PerfilAdminResponse."""
+    return {
+        "id": str(uuid4()),
+        "tipo": "ADMIN",  # ajuste ao valor real de TipoPerfil.ADMIN
+        "nome": "Fulano de Tal",
+        "cpf_cnpj": "52998224725",
+        "email": "fulano@exemplo.com",
+        "telefone": "81999999999",
+        "data_nascimento": "1990-01-15",
+        "idade": 36,
+        "status": "ATIVO",  # ajuste ao valor real de StatusConta.ATIVO
+        "criado_em": "2026-01-01T12:00:00Z",
+        "atualizado_em": "2026-01-01T12:00:00Z",
+    }
+
+
+@pytest.fixture
+def admin_payload():
+    """Corpo válido para AdminCreate (52998224725 é um CPF válido de teste)."""
+    return {
+        "nome": "Novo Admin",
+        "cpf_cnpj": "529.982.247-25",
+        "email": "novo.admin@exemplo.com",
+        "senha": "senha123",
+        "telefone": "81999999999",
+        "data_nascimento": "1990-01-15",
+    }

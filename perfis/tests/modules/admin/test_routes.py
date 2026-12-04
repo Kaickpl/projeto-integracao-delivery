@@ -127,16 +127,6 @@ def test_buscar_perfil_propaga_erro_do_service(client, monkeypatch):
 # ------------------------------------------------------------- POST /admin/admins
 
 
-@pytest.fixture
-def admin_payload():
-    """Corpo válido para AdminCreate. Ajuste os campos ao seu schema."""
-    return {
-        "nome": "Novo Admin",
-        "email": "novo.admin@exemplo.com",
-        "senha": "senha-sintetica-123",
-    }
-
-
 def test_criar_admin_retorna_201(client, monkeypatch, perfil_payload, admin_payload):
     falso = instalar(monkeypatch, "criar_admin", perfil_payload)
     chave = uuid4()

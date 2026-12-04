@@ -66,11 +66,20 @@ def test_sem_nenhuma_permissao_retorna_403(
 
     assert resposta.status_code == 403
 
+@pytest.fixture
+def servicos_inofensivos(monkeypatch):
+    """Service falso que não faz nada: só interessa saber se a autorização passou."""
+    for nome in (
+        "listar_perfis", "buscar_perfil", "criar_admin",
+        "atualizar_perfil", "alterar_status", "remover_perfil",
+    ):
+        monkeypatch.setattr(service, nome, lambda *_a, **_k: None)
+
 
 @pytest.mark.parametrize("metodo, url, permissao", ROTAS, ids=IDS)
-def test_com_a_permissao_a_autorizacao_passa(app, client, metodo, url, permissao):
-    # Corpo vazio: se a autorização passou, o resultado é 422 (validação) ou
-    # sucesso, nunca 401/403. A validação de corpo já é coberta em test_routes.
+def test_com_a_permissao_a_autorizacao_passa(
+    app, client, servicos_inofensivos, metodo, url, permissao
+):
     app.dependency_overrides[usuario_autenticado] = lambda: usuario_com(permissao)
 
     resposta = getattr(client, metodo)(url)

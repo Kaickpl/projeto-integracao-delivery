@@ -1,4 +1,6 @@
 from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -26,8 +28,14 @@ class Settings(BaseSettings):
     JWT_AUDIENCE: str = "delivery-api"
     OAUTH_CLIENT_CREDENTIALS_ENABLED: bool = False
     OAUTH_SERVICE_TOKEN_MINUTES: int = 10
-    # Troca de senha: minutos para concluir a troca depois de informar o e-mail.
     SENHA_RECUPERACAO_MINUTOS: int = 10
+    SENHA_RECUPERACAO_URL: str = "http://localhost:3000/redefinir-senha"
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_SEGURANCA: Literal["starttls", "ssl", "nenhuma"] = "starttls"
+    SMTP_USUARIO: str = ""
+    SMTP_SENHA: SecretStr = SecretStr("")
+    SMTP_REMETENTE: str = "Zeppel <nao-responda@zeppel.local>"
 
     model_config = SettingsConfigDict(
         env_file=Path(__file__).resolve().parents[2] / ".env",
@@ -59,6 +67,21 @@ class Settings(BaseSettings):
     def validar_duracao_token_servico(cls, valor: int) -> int:
         if not 1 <= valor <= 15:
             raise ValueError("OAUTH_SERVICE_TOKEN_MINUTES deve estar entre 1 e 15")
+        return valor
+
+    @field_validator("SENHA_RECUPERACAO_URL")
+    @classmethod
+    def validar_url_recuperacao(cls, valor: str) -> str:
+        url = urlsplit(valor)
+        local = url.hostname in {"localhost", "127.0.0.1", "::1"}
+        if (
+            not url.hostname
+            or (url.scheme != "https" and not (local and url.scheme == "http"))
+            or url.username is not None
+            or "?" in valor
+            or "#" in valor
+        ):
+            raise ValueError("SENHA_RECUPERACAO_URL deve apontar para uma página HTTPS ou local")
         return valor
 
     @field_validator("SENHA_RECUPERACAO_MINUTOS")

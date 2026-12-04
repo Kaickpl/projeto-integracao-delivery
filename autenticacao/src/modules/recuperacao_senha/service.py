@@ -1,14 +1,19 @@
-"""Troca de senha simplificada: e-mail cadastrado e nova senha, sem envio de e-mail."""
+"""Solicitação, envio e consumo de links de redefinição de senha."""
 import hashlib
+import logging
 import secrets
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, tuple_, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.core.config import Settings
+from src.core.database import obter_fabrica_sessoes
+from src.core.email import enviar_email
 from src.core.security import gerar_hash_senha
 from src.modules.credenciais.repository import RepositorioCredenciais
 from src.modules.recuperacao_senha.models import RedefinicaoSenha
@@ -16,9 +21,20 @@ from src.modules.sessoes.models import CodigoAutorizacao, SessaoRefresh, SessaoS
 
 LIMITE_PEDIDOS = 5
 JANELA_PEDIDOS = timedelta(minutes=15)
-MENSAGEM_SEM_CONTA = "Não há conta com este e-mail"
-MENSAGEM_MUITOS_PEDIDOS = "Muitos pedidos de troca de senha. Tente de novo em alguns minutos."
+PRAZO_ENVIO = timedelta(minutes=1)
 MENSAGEM_PEDIDO_INVALIDO = "Pedido de troca de senha inválido ou expirado"
+
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class LinkRedefinicao:
+    id: UUID
+    conta_id: UUID
+    email: str = field(repr=False)
+    url: str = field(repr=False)
+    minutos: int
 
 
 def _resumo(token: str) -> str:
@@ -29,19 +45,13 @@ def _agora(db: Session) -> datetime:
     return db.scalar(select(func.clock_timestamp()))
 
 
-def solicitar_redefinicao(db: Session, email: str) -> str:
-    """Devolve um token de uso único para trocar a senha da conta do e-mail.
-
-    Versão simplificada para o projeto da disciplina: não há envio de e-mail, e
-    quem informa um e-mail cadastrado já recebe o token. E-mail sem credencial
-    recebe 404; mais de LIMITE_PEDIDOS pedidos em JANELA_PEDIDOS, 429. Um token
-    novo invalida os anteriores ainda não usados.
-    """
+def solicitar_redefinicao(db: Session, email: str) -> LinkRedefinicao | None:
+    """Reserva uma vaga antes de enviar. O token fica inutilizável até o SMTP aceitar."""
     config = Settings()
     credencial = RepositorioCredenciais(db).buscar_por_email(email, bloquear=True)
     if credencial is None:
         db.rollback()
-        raise HTTPException(404, MENSAGEM_SEM_CONTA)
+        return None
 
     agora = _agora(db)
     recentes = db.scalar(
@@ -50,33 +60,98 @@ def solicitar_redefinicao(db: Session, email: str) -> str:
         .where(
             RedefinicaoSenha.conta_id == credencial.conta_id,
             RedefinicaoSenha.criado_em > agora - JANELA_PEDIDOS,
+            or_(
+                RedefinicaoSenha.enviado_em.is_not(None),
+                RedefinicaoSenha.criado_em > agora - PRAZO_ENVIO,
+            ),
         )
     )
     if recentes >= LIMITE_PEDIDOS:
         db.rollback()
-        raise HTTPException(429, MENSAGEM_MUITOS_PEDIDOS)
+        return None
 
+    token = secrets.token_urlsafe(32)
+    pedido = LinkRedefinicao(
+        id=uuid4(),
+        conta_id=credencial.conta_id,
+        email=credencial.email,
+        url=f"{config.SENHA_RECUPERACAO_URL}#token={token}",
+        minutos=config.SENHA_RECUPERACAO_MINUTOS,
+    )
+    db.add(
+        RedefinicaoSenha(
+            id=pedido.id,
+            conta_id=pedido.conta_id,
+            token_hash=_resumo(token),
+            criado_em=agora,
+            expira_em=agora + timedelta(minutes=pedido.minutos),
+        )
+    )
+    db.commit()
+    return pedido
+
+
+def enviar_link_por_email(pedido: LinkRedefinicao) -> None:
+    """Executa em segundo plano com uma sessão própria e sem locks durante o SMTP."""
+    try:
+        with obter_fabrica_sessoes()() as db:
+            # Evita disparar uma tarefa que já perdeu a reserva enquanto aguardava.
+            agora = _agora(db)
+            ativo = db.scalar(
+                select(RedefinicaoSenha.id).where(
+                    RedefinicaoSenha.id == pedido.id,
+                    RedefinicaoSenha.enviado_em.is_(None),
+                    RedefinicaoSenha.criado_em > agora - PRAZO_ENVIO,
+                    RedefinicaoSenha.expira_em > agora,
+                )
+            )
+        if ativo is None:
+            return
+
+        texto = (
+            "Abra este link para escolher uma nova senha. "
+            f"Ele vale por até {pedido.minutos} minutos e só pode ser usado uma vez.\n\n"
+            f"{pedido.url}\n\n"
+            "Se você não pediu a redefinição, pode ignorar esta mensagem."
+        )
+        enviado = enviar_email(pedido.email, "Redefinição de senha", texto)
+        with obter_fabrica_sessoes()() as db:
+            _registrar_envio(db, pedido, enviado)
+    except SQLAlchemyError:
+        logger.error("Falha ao persistir o envio da recuperação de senha")
+
+
+def _registrar_envio(db: Session, pedido: LinkRedefinicao, enviado: bool) -> None:
+    # Serializa confirmações, novas reservas e redefinições de uma mesma conta.
+    if RepositorioCredenciais(db).buscar_por_conta_id(pedido.conta_id, bloquear=True) is None:
+        return
+    registro = db.get(RedefinicaoSenha, pedido.id)
+    if registro is None or registro.enviado_em is not None:
+        return
+    if not enviado:
+        db.delete(registro)
+        db.commit()
+        return
+
+    agora = _agora(db)
+    registro.enviado_em = agora
+    if registro.expira_em <= agora or registro.criado_em <= agora - PRAZO_ENVIO:
+        # Conta o envio aceito no limite, preservando a invalidação do link.
+        registro.expira_em = min(registro.expira_em, agora)
+        db.commit()
+        return
     db.execute(
         update(RedefinicaoSenha)
         .where(
-            RedefinicaoSenha.conta_id == credencial.conta_id,
+            RedefinicaoSenha.conta_id == pedido.conta_id,
+            tuple_(RedefinicaoSenha.criado_em, RedefinicaoSenha.id)
+            < (registro.criado_em, registro.id),
             RedefinicaoSenha.usado_em.is_(None),
             RedefinicaoSenha.expira_em > agora,
         )
         .values(expira_em=agora)
     )
-    token = secrets.token_urlsafe(32)
-    db.add(
-        RedefinicaoSenha(
-            id=uuid4(),
-            conta_id=credencial.conta_id,
-            token_hash=_resumo(token),
-            criado_em=agora,
-            expira_em=agora + timedelta(minutes=config.SENHA_RECUPERACAO_MINUTOS),
-        )
-    )
     db.commit()
-    return token
 
 
 def redefinir_senha(db: Session, token: str, nova_senha: str) -> None:
@@ -108,6 +183,7 @@ def redefinir_senha(db: Session, token: str, nova_senha: str) -> None:
     if (
         credencial is None
         or registro is None
+        or registro.enviado_em is None
         or registro.usado_em is not None
         or registro.expira_em <= agora
     ):

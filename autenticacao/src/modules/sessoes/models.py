@@ -30,7 +30,10 @@ class SessaoRefresh(Base):
         PGUUID(as_uuid=True), ForeignKey(f"{SCHEMA_AUTENTICACAO}.sessoes_refresh.id")
     )
 
-    __table_args__ = (Index("ix_sessoes_refresh_sessao", "sessao_id"),)
+    __table_args__ = (
+        Index("ix_sessoes_refresh_sessao", "sessao_id"),
+        Index("ix_sessoes_refresh_sso", "sso_sessao_id"),
+    )
 
 
 class CodigoAutorizacao(Base):

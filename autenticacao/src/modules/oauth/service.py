@@ -503,6 +503,7 @@ def autorizar(
                 expira_em=datetime.now(timezone.utc) + timedelta(days=DIAS_SESSAO_SSO),
             )
         )
+        db.flush()
     codigo = _criar_codigo_autorizacao(
         db, credencial.conta_id, client_id, redirect_uri, challenge, sso_sessao_id
     )

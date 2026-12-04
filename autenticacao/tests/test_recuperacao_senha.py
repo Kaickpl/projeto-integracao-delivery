@@ -29,7 +29,6 @@ def banco(monkeypatch):
         yield db
 
     app.dependency_overrides[get_db] = _db
-    monkeypatch.setattr(rotas, "Settings", lambda: SimpleNamespace(SENHA_RECUPERACAO_MINUTOS=10))
     try:
         yield db
     finally:
@@ -39,22 +38,36 @@ def banco(monkeypatch):
 # ---------- rotas ----------
 
 
-def test_pedido_devolve_token_para_conta_e_404_sem_conta(monkeypatch, banco):
-    def solicitar(_db, email):
-        if email != "cliente@example.com":
-            raise HTTPException(404, service.MENSAGEM_SEM_CONTA)
-        return "token-sintetico-de-teste-com-tamanho"
-
-    monkeypatch.setattr(service, "solicitar_redefinicao", solicitar)
+def test_pedido_responde_igual_e_envia_so_para_conta(monkeypatch, banco):
+    pedido = service.LinkRedefinicao(
+        uuid4(), uuid4(), "cliente@example.com",
+        "http://localhost:3000/redefinir-senha#token=segredo-do-teste", 10,
+    )
+    enviados = []
+    monkeypatch.setattr(
+        service, "solicitar_redefinicao",
+        lambda db, email: pedido if email == pedido.email else None,
+    )
+    monkeypatch.setattr(service, "enviar_link_por_email", enviados.append)
     cliente = TestClient(app)
-
-    existente = cliente.post("/v1/senha/esqueci", json={"email": "cliente@example.com"})
+    existente = cliente.post("/v1/senha/esqueci", json={"email": pedido.email})
     inexistente = cliente.post("/v1/senha/esqueci", json={"email": "ninguem@example.com"})
 
-    assert existente.status_code == 200
-    assert existente.json() == {"token": "token-sintetico-de-teste-com-tamanho", "expira_em_minutos": 10}
-    assert inexistente.status_code == 404
-    assert inexistente.json() == {"detail": service.MENSAGEM_SEM_CONTA}
+    assert existente.status_code == inexistente.status_code == 202
+    assert existente.json() == inexistente.json() == {"mensagem": rotas.MENSAGEM_PEDIDO}
+    assert existente.headers == inexistente.headers
+    assert existente.headers["Cache-Control"] == "no-store"
+    assert enviados == [pedido]
+    assert "segredo-do-teste" not in repr(pedido)
+
+
+def test_openapi_publica_o_contrato_de_recuperacao():
+    schema = TestClient(app).get("/openapi.json").json()
+    pedido = schema["paths"]["/v1/senha/esqueci"]["post"]["responses"]
+    assert set(pedido) == {"202", "422", "503"}
+    assert set(schema["components"]["schemas"]["PedidoAceito"]["properties"]) == {"mensagem"}
+    redefinicao = schema["paths"]["/v1/senha/redefinir"]["post"]["responses"]
+    assert set(redefinicao) == {"204", "400", "422", "503"}
 
 
 def test_pedido_recusa_email_invalido_e_falha_fechado_sem_banco(monkeypatch, banco):
@@ -112,6 +125,7 @@ def test_redefinir_valida_campos_sem_ecoar_valores(banco, caplog, corpo, campo):
     assert corpo["senha"] not in resposta.text
     assert corpo["token"] not in resposta.text
     assert corpo["senha"] not in caplog.text
+    assert corpo["token"] not in caplog.text
 
 
 # ---------- serviço com sessão falsa (a versão com banco real está no teste de Postgres) ----------
@@ -161,7 +175,10 @@ def credenciais(monkeypatch):
             return contas.get(conta_id)
 
     monkeypatch.setattr(service, "RepositorioCredenciais", Repositorio)
-    monkeypatch.setattr(service, "Settings", lambda: SimpleNamespace(SENHA_RECUPERACAO_MINUTOS=10))
+    monkeypatch.setattr(service, "Settings", lambda: SimpleNamespace(
+        SENHA_RECUPERACAO_MINUTOS=10,
+        SENHA_RECUPERACAO_URL="http://localhost:3000/redefinir-senha",
+    ))
     monkeypatch.setattr(service, "gerar_hash_senha", lambda senha: f"hash:{senha}")
     return contas
 
@@ -175,30 +192,32 @@ def _conta(contas):
     return credencial
 
 
-def test_solicitar_sem_conta_ou_no_limite_recusa(credenciais):
+def test_solicitar_sem_conta_e_no_limite_nao_reserva_vaga(credenciais):
     db = SessaoRoteirizada()
-    with pytest.raises(HTTPException) as erro:
-        service.solicitar_redefinicao(db, "ninguem@example.com")
-    assert (erro.value.status_code, db.rollbacks, db.adicionados) == (404, 1, [])
+    assert service.solicitar_redefinicao(db, "ninguem@example.com") is None
+    assert (db.rollbacks, db.adicionados) == (1, [])
 
     _conta(credenciais)
     db = SessaoRoteirizada(AGORA, service.LIMITE_PEDIDOS)
-    with pytest.raises(HTTPException) as erro:
-        service.solicitar_redefinicao(db, "cliente@example.com")
-    assert (erro.value.status_code, db.rollbacks, db.commits, db.adicionados) == (429, 1, 0, [])
+    assert service.solicitar_redefinicao(db, "cliente@example.com") is None
+    assert (db.rollbacks, db.commits, db.adicionados) == (1, 0, [])
 
 
-def test_solicitar_devolve_token_e_guarda_so_o_hash(credenciais):
+def test_solicitar_prepara_link_para_o_email_cadastrado_e_guarda_so_o_hash(credenciais):
     credencial = _conta(credenciais)
     db = SessaoRoteirizada(AGORA, 0)
 
-    token = service.solicitar_redefinicao(db, "CLIENTE@example.com")
+    pedido = service.solicitar_redefinicao(db, "CLIENTE@example.com")
+    token = pedido.url.split("#token=")[1]
 
     registro = db.adicionados[0]
+    assert pedido.email == credencial.email
+    assert registro.id == pedido.id
     assert registro.conta_id == credencial.conta_id
     assert registro.token_hash == service._resumo(token) != token
     assert registro.expira_em == AGORA + timedelta(minutes=10)
-    assert (db.commits, len(db.execucoes)) == (1, 1)
+    assert registro.enviado_em is None
+    assert (db.commits, db.execucoes) == (1, [])
 
 
 def test_redefinir_recusa_pedido_desconhecido_usado_ou_vencido(credenciais):
@@ -208,7 +227,7 @@ def test_redefinir_recusa_pedido_desconhecido_usado_ou_vencido(credenciais):
     assert erro.value.status_code == 400
 
     for usado_em, expira_em in [(AGORA, AGORA + timedelta(minutes=5)), (None, AGORA)]:
-        registro = SimpleNamespace(id=uuid4(), usado_em=usado_em, expira_em=expira_em)
+        registro = SimpleNamespace(id=uuid4(), enviado_em=AGORA, usado_em=usado_em, expira_em=expira_em)
         db = SessaoRoteirizada(credencial.conta_id, registro, AGORA)
         with pytest.raises(HTTPException):
             service.redefinir_senha(db, "token", "nova-senha")
@@ -218,7 +237,7 @@ def test_redefinir_recusa_pedido_desconhecido_usado_ou_vencido(credenciais):
 
 def test_redefinir_troca_senha_limpa_bloqueio_e_revoga(credenciais):
     credencial = _conta(credenciais)
-    registro = SimpleNamespace(id=uuid4(), usado_em=None, expira_em=AGORA + timedelta(minutes=5))
+    registro = SimpleNamespace(id=uuid4(), enviado_em=AGORA, usado_em=None, expira_em=AGORA + timedelta(minutes=5))
     db = SessaoRoteirizada(credencial.conta_id, registro, AGORA)
 
     service.redefinir_senha(db, "token", "nova-senha")

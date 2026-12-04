@@ -48,7 +48,7 @@ O fluxo fica **desativado por padrão** (`OAUTH_CLIENT_CREDENTIALS_ENABLED=false
 | Auth | `POST /v1/oauth/entrar` | Recebe e-mail, senha e desafio PKCE da tela do frontend ou da página do Auth; responde `303` com `code` |
 | Auth | `POST /v1/oauth/tokens` | Troca código, renova sessão ou, se habilitado, emite token M2M |
 | Auth | `POST /v1/oauth/revogar` | Revoga uma sessão de usuário |
-| Auth | `POST /v1/senha/esqueci`, `POST /v1/senha/redefinir` | Troca de senha simplificada (sem e-mail): o e-mail cadastrado libera um token de uso único para definir a nova senha, revogando as sessões |
+| Auth | `POST /v1/senha/esqueci`, `POST /v1/senha/redefinir` | Recuperação por link de uso único enviado ao e-mail cadastrado. A redefinição revoga as sessões da conta |
 | Auth | `GET /.well-known/jwks.json` | Publica as chaves para validar assinaturas JWT |
 | Perfis | `GET /v1/perfis/{id}` | Devolve `id`, `nome` e `email` a um serviço M2M autorizado com `perfis:ler` |
 | Perfis | `POST /clientes`, `/lojas`, `/entregadores` | Cria perfil com provisionamento recuperável; exige `Idempotency-Key` UUID |

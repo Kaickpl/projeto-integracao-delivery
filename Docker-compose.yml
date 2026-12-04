@@ -4,6 +4,8 @@ services:
     ports:
       - "8001:8001"
     env_file: ./autenticacao/.env
+    depends_on:
+      - mailpit
     command: uvicorn src.main:app --host 0.0.0.0 --port 8001 --reload
     volumes:
       - ./autenticacao/src:/code/src
@@ -25,3 +27,8 @@ services:
     command: uvicorn src.main:app --host 0.0.0.0 --port 8003 --reload
     volumes:
       - ./autorizacao/src:/code/src
+
+  mailpit:
+    image: axllent/mailpit:v1.34
+    ports:
+      - "127.0.0.1:8025:8025"

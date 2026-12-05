@@ -15,9 +15,7 @@ def _cliente_jwks(url: str) -> PyJWKClient:
     return PyJWKClient(url, cache_jwk_set=True, lifespan=300)
 
 
-def exigir_escopo_leitura_perfis(
-    authorization: str | None = Header(default=None),
-) -> dict:
+def _validar_token_m2m(authorization: str | None, escopo_necessario: str) -> dict:
     esquema, separador, token = (authorization or "").partition(" ")
     if esquema.lower() != "bearer" or not separador or not token.strip():
         raise HTTPException(401, "Token inválido ou expirado")
@@ -54,6 +52,18 @@ def exigir_escopo_leitura_perfis(
         or any(not re.fullmatch(r"[!-~]+", item) for item in escopos.split())
     ):
         raise HTTPException(401, "Token inválido ou expirado")
-    if settings.PERFIS_READ_SCOPE not in escopos.split():
+    if escopo_necessario not in escopos.split():
         raise HTTPException(403, "Escopo insuficiente")
     return claims
+
+
+def exigir_escopo_leitura_perfis(
+    authorization: str | None = Header(default=None),
+) -> dict:
+    return _validar_token_m2m(authorization, settings.PERFIS_READ_SCOPE)
+
+
+def exigir_escopo_integracao_logistica(
+    authorization: str | None = Header(default=None),
+) -> dict:
+    return _validar_token_m2m(authorization, settings.PERFIS_LOGISTICA_SCOPE)

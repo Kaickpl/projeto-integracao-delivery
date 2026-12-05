@@ -55,9 +55,33 @@ Perfis oferece `GET /v1/perfis/{id}`, protegido para serviço M2M com audiência
 
 O contrato acima foi alinhado com Financeiro. Ele não significa que Logística já recebeu esse escopo ou que esses campos sejam suficientes para Logística. O acesso deve seguir necessidade mínima e aprovação entre as equipes.
 
-## O que ainda não está definido para Logística
+### Consulta M2M de entregador pela Frota
 
-Não há hoje um contrato Logística × Identidade aprovado que defina:
+Foi implementado no serviço Perfis o endpoint específico abaixo para a Frota:
+
+```http
+GET /v1/integracoes/logistica/entregadores/{id}
+Authorization: Bearer <access_token M2M>
+```
+
+A resposta contém somente:
+
+```json
+{
+  "id": "<UUID do perfil>",
+  "nome": "Nome do entregador",
+  "telefone": "87999990000",
+  "veiculo": "moto",
+  "placa": "ABC1D23",
+  "criadoEm": "2026-12-05T12:00:00Z"
+}
+```
+
+O status operacional (`disponivel`, `ocupado`, `inativo`) não é retornado: ele pertence à Frota. O endpoint exige audiência de Perfis (`https://identidade-perfis-staging.onrender.com`) e o escopo `entregadores:ler_integracao`. O `client_id` acordado para a Frota é `logistica_frota`; o cliente e a permissão ainda precisam ser provisionados no Auth/RBAC e o deploy do Perfis precisa incluir a rota antes do uso em staging.
+
+## O que ainda precisa ser concluído para Logística
+
+Ainda precisam ser concluídos os seguintes pontos do contrato Logística × Identidade:
 
 - quais ações de Logística precisam de autenticação;
 - se as chamadas são feitas por um usuário (token de usuário), por um serviço (M2M), ou pelos dois;

@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     AUTORIZACAO_TIMEOUT: float = 3.0
     PERFIS_OAUTH_AUDIENCE: str = "http://perfis:8002"
     PERFIS_READ_SCOPE: str = "perfis:ler"
+    PERFIS_LOGISTICA_SCOPE: str = "entregadores:ler_integracao"
     AUTHENTICACAO_ISSUER: str = "http://localhost:8001"
     VIACEP_URL: str = "https://viacep.com.br/ws"
     VIACEP_TIMEOUT: float = 5.0

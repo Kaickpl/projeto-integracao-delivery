@@ -4,10 +4,12 @@ from fastapi import APIRouter, Depends, Header, Query
 from sqlalchemy.orm import Session
 
 from src.core.database import get_db
+from src.core.autorizacao import exigir_escopo_integracao_logistica
 from src.core.permissoes import protegida
 from src.modules.entregador import service
 from src.modules.entregador.schemas import (
     EntregadorCreate,
+    EntregadorIntegracaoLogisticaResponse,
     EntregadorResponse,
     EntregadorUpdate,
     StatusEntregadorUpdate,
@@ -15,6 +17,29 @@ from src.modules.entregador.schemas import (
 from src.modules.perfil_usuario.entregador import StatusEntregador
 
 router = APIRouter(prefix="/entregadores", tags=["entregadores"])
+router_integracao = APIRouter(prefix="/v1/integracoes/logistica", tags=["integração Logística"])
+
+
+@router_integracao.get(
+    "/entregadores/{entregador_id}",
+    response_model=EntregadorIntegracaoLogisticaResponse,
+    summary="Consultar dados mínimos do entregador para a Frota",
+    description="Exige token M2M com audiência de Perfis e escopo entregadores:ler_integracao.",
+)
+def obter_entregador_para_logistica(
+    entregador_id: UUID,
+    _claims: dict = Depends(exigir_escopo_integracao_logistica),
+    db: Session = Depends(get_db),
+):
+    entregador = service.buscar_entregador(db, entregador_id)
+    return {
+        "id": entregador.id,
+        "nome": entregador.nome,
+        "telefone": entregador.telefone,
+        "veiculo": entregador.tipo_veiculo.value.lower(),
+        "placa": entregador.placa,
+        "criadoEm": entregador.criado_em,
+    }
 
 
 @router.post("", response_model=EntregadorResponse, status_code=201)

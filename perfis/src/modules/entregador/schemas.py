@@ -132,3 +132,14 @@ class EntregadorResponse(BaseModel):
     status_entregador: StatusEntregador
     criado_em: datetime
     atualizado_em: datetime
+
+
+class EntregadorIntegracaoLogisticaResponse(BaseModel):
+    """Dados cadastrais mínimos da Identidade para sincronização da Frota."""
+
+    id: UUID
+    nome: str
+    telefone: str
+    veiculo: str
+    placa: str | None
+    criadoEm: datetime

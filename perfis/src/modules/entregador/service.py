@@ -1,6 +1,7 @@
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import Session
 
 from src.core.database import salvar_alteracoes
@@ -42,8 +43,18 @@ def cadastrar_entregador(
 
 
 def buscar_entregador(db: Session, entregador_id: UUID) -> Entregador:
-    # Se o id for de outro tipo de perfil (cliente, loja...), volta None.
-    entregador = db.get(Entregador, entregador_id)
+    # Consulta a subclasse em vez de `Session.get`: o get por chave primária
+    # pode carregar primeiro o Perfil e falhar se o discriminador indicar outro
+    # papel (por exemplo, Loja), antes de conseguirmos responder 404.
+    try:
+        entregador = db.get(Entregador, entregador_id)
+    except InvalidRequestError:
+        # Session.get pode encontrar primeiro o Perfil e falhar se o tipo for
+        # outro. A consulta da subclasse filtra o discriminador e retorna None.
+        resultado = db.scalars(
+            select(Entregador).where(Entregador.id == entregador_id)
+        )
+        entregador = resultado.first() if hasattr(resultado, "first") else next(iter(resultado), None)
     if entregador is None:
         raise PerfilNaoEncontrado("Entregador não encontrado")
     return entregador

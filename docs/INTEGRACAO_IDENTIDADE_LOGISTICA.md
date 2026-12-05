@@ -1,9 +1,9 @@
-# Integração Identidade × Logística — proposta para alinhamento
+# Integração Identidade × Logística — contrato de staging
 
 **Ambiente de referência:** staging  
-**Status:** contrato inicial para discussão; ainda não há integração específica com Logística aprovada.
+**Status:** endpoint M2M de consulta de entregador implementado e testado em staging.
 
-Este documento apresenta o que a Identidade já oferece e reúne as perguntas necessárias para definir como Logística vai autenticar usuários e serviços. Ele não concede acesso a dados nem provisiona credenciais.
+Este documento registra os contratos disponíveis entre Identidade e Logística. O segredo M2M é provisionado separadamente e deve ser entregue por canal privado; nunca deve ser incluído neste arquivo.
 
 ## Serviços e URLs de staging
 
@@ -47,7 +47,19 @@ Para chamadas entre serviços sem uma pessoa presente, o Auth suporta Client Cre
 - sem `role` de usuário e sem refresh token
 - `sub` identifica o serviço, no formato `servico:<client_id>`
 
-O fluxo está habilitado no staging e desativado por padrão em novas configurações. Para Logística, ainda será necessário aprovar o contrato e provisionar um cliente próprio antes de emitir tokens. Segredos são entregues por canal privado; não devem entrar neste documento, em issues ou no Git.
+O fluxo está habilitado no staging e desativado por padrão em novas configurações. Para a Frota, o cliente M2M é `logistica_frota`; o escopo concedido é `entregadores:ler_integracao`. A credencial é independente da usada pelo Financeiro. Segredos são entregues por canal privado; não devem entrar neste documento, em issues ou no Git.
+
+#### Obter token M2M da Frota
+
+Faça `POST https://identidade-auth-staging.onrender.com/v1/oauth/tokens`, usando **Basic Auth** com `logistica_frota` como usuário e o segredo fornecido privadamente como senha. Envie `application/x-www-form-urlencoded`:
+
+| Campo | Valor |
+|---|---|
+| `grant_type` | `client_credentials` |
+| `resource` | `https://identidade-perfis-staging.onrender.com` |
+| `scope` | `entregadores:ler_integracao` |
+
+A resposta de sucesso é `200 OK`, com `access_token`, `token_type: Bearer`, `expires_in: 600` e o escopo concedido. Use o token no header `Authorization: Bearer <access_token>` ao consultar Perfis. O token dura 10 minutos; solicite outro com Client Credentials quando expirar. Nunca registre o token em logs.
 
 ### Dados de perfil disponíveis
 
@@ -77,43 +89,27 @@ A resposta contém somente:
 }
 ```
 
-O status operacional (`disponivel`, `ocupado`, `inativo`) não é retornado: ele pertence à Frota. O endpoint exige audiência de Perfis (`https://identidade-perfis-staging.onrender.com`) e o escopo `entregadores:ler_integracao`. O `client_id` acordado para a Frota é `logistica_frota`; o cliente e a permissão ainda precisam ser provisionados no Auth/RBAC e o deploy do Perfis precisa incluir a rota antes do uso em staging.
+O status operacional (`disponivel`, `ocupado`, `inativo`) não é retornado: ele pertence à Frota. O endpoint exige audiência de Perfis (`https://identidade-perfis-staging.onrender.com`) e o escopo `entregadores:ler_integracao`. O `client_id` da Frota é `logistica_frota`. A emissão do token e a consulta foram testadas com sucesso em staging.
 
-## O que ainda precisa ser concluído para Logística
+O `{id}` é o UUID da conta/perfil do entregador, igual ao `conta_id` devolvido pela validação online do token de usuário no RBAC. A Frota valida o token recebido, extrai `conta_id` e usa esse valor como `{id}` na consulta M2M. Para testes manuais, use o UUID de um registro existente na tabela `public.entregadores`.
 
-Ainda precisam ser concluídos os seguintes pontos do contrato Logística × Identidade:
+#### Validar token de usuário
 
-- quais ações de Logística precisam de autenticação;
-- se as chamadas são feitas por um usuário (token de usuário), por um serviço (M2M), ou pelos dois;
-- quais dados de cliente, loja ou entregador Logística precisa consultar;
-- quais papéis e permissões devem autorizar cada ação;
-- a audiência e os escopos próprios de cada consumidor M2M;
-- se a validação de token de usuário será online pelo RBAC ou local por JWKS;
-- como Logística deve reagir a suspensão, logout, mudança de papel e indisponibilidade;
-- se precisa de eventos de integração. RabbitMQ não participa da autenticação nem da autorização atuais.
+Frota, Tracking e Despacho validam tokens de usuário online pelo RBAC. Enviem o token original no header `Authorization: Bearer <token>` para `POST https://identidade-rbac-staging.onrender.com/v1/tokens/validar`. Não é necessário corpo JSON. Em sucesso, a resposta contém `ativo`, `conta_id`, `role`, `jti` e `permissoes`. Roles: `CLIENTE`, `LOJA`, `ENTREGADOR` e `ADMIN`. Token inválido, expirado, revogado ou com papel desatualizado resulta em `401`; indisponibilidade da validação resulta em `503`. O `conta_id` é o mesmo UUID usado como `id` em Perfis.
 
-As rotas de Perfis existentes para entregadores e os estados da conta/operação não são, por si só, uma API de integração autorizada para Logística. A equipe precisa indicar o caso de uso antes de definirmos acesso, escopo ou endpoint.
+## Responsabilidades e limites
 
-## Informações que precisamos da equipe de Logística
-
-Para fechar o contrato, pedimos que a equipe responda:
-
-1. **Fluxos:** quais operações Logística realiza e quais precisam de identidade/autorização?
-2. **Tipo de chamada:** a operação parte do Front em nome de uma pessoa ou de um worker/serviço?
-3. **Dados:** quais campos precisa receber e de qual entidade (cliente, loja, entregador)? Para qual finalidade?
-4. **Autorização:** quais papéis podem realizar cada operação? Existe verificação de propriedade, por exemplo, entregador acessando apenas os próprios dados?
-5. **M2M, se necessário:** qual é a URL/identificador da API destinatária para `aud`? Quais escopos concretos cada worker precisa?
-6. **Revogação:** para tokens de usuário, a equipe aceita consultar o RBAC em cada operação protegida, ou precisa propor validação local e aceitar a janela até `exp`?
-7. **Estados operacionais:** Logística precisa consultar ou alterar o estado do entregador? Quais estados e transições são necessários?
-8. **Disponibilidade e erros:** quais timeouts/retries serão usados? Como o serviço deve tratar `401`, `403` e `503`?
-9. **Teste de staging:** indiquem um fluxo e um perfil de teste sem dados reais desnecessários para validarmos o contrato juntos.
+- Perfis fornece os dados cadastrais mínimos do entregador por M2M (`id`, `nome`, `telefone`, `veiculo`, `placa`, `criadoEm`).
+- Frota mantém os dados operacionais, como disponibilidade e atribuição de veículo. Perfis não retorna status operacional.
+- `logistica_frota` acessa somente a audiência de Perfis e o escopo `entregadores:ler_integracao`.
+- Validação online pelo RBAC é para tokens de usuário; M2M é usado pela Frota para consultar dados cadastrais no Perfis. São tokens e finalidades diferentes.
+- RabbitMQ não participa desses fluxos.
 
 ## Próximos passos após as respostas
 
-1. Identidade e Logística registram audiência, escopos, claims, dados e política de validação.
-2. Se houver novo endpoint ou permissão, definimos o menor acesso necessário e implementamos/documentamos antes de provisionar o consumidor.
-3. Criamos um cliente M2M separado para cada serviço/worker, se aplicável, e entregamos o segredo por canal privado.
-4. Executamos um teste de contrato no staging e só então consideramos a integração aprovada.
+1. Logística configura o segredo M2M recebido em canal privado como segredo de ambiente, sem gravá-lo no repositório.
+2. A Frota obtém o token M2M pelo Auth, valida tokens de usuário pelo RBAC e usa `conta_id` como ID na consulta de Perfis.
+3. As equipes podem completar os testes integrados de sucesso (`200`), token inválido (`401`), escopo insuficiente (`403`), entregador inexistente (`404`) e indisponibilidade (`503`).
 
 ## Segurança
 

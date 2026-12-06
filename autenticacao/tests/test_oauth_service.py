@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from pydantic import SecretStr
 
 from src.modules.oauth import service
-from src.modules.sessoes.models import CodigoAutorizacao, SessaoRefresh
+from src.modules.sessoes.models import CodigoAutorizacao, SessaoRefresh, SessaoSSO
 from src.modules.clientes_servico import repository as repositorio_clientes_servico
 
 
@@ -541,3 +541,179 @@ def test_token_m2m_rejeita_cliente_inexistente(monkeypatch):
             FakeDB(), "ausente", "segredo", "https://financeiro.test", ["pagamentos:ler"]
         )
     assert erro.value.status_code == 401
+
+
+def test_renovar_rotaciona_refresh_e_preserva_familia(monkeypatch):
+    conta_id, sessao_id = uuid4(), uuid4()
+    agora = datetime.now(timezone.utc)
+    registro = SimpleNamespace(
+        id=uuid4(), sessao_id=sessao_id, conta_id=conta_id, sso_sessao_id=None,
+        revogado_em=None, expira_em=agora + timedelta(minutes=2),
+        client_id="app", audiencia="api", substituido_por_id=None,
+    )
+    substituto = SimpleNamespace(id=uuid4())
+    db = FakeDB()
+    db.resultados_scalar = [sessao_id, conta_id, None, uuid4(), registro]
+    monkeypatch.setattr(service.RepositorioCredenciais, "buscar_por_conta_id", lambda *_a, **_k: object())
+    monkeypatch.setattr(service, "obter_status_e_papel", lambda *_: ("ATIVO", "CLIENTE"))
+    monkeypatch.setattr(service, "_novo_refresh", lambda *_a, **_k: ("refresh-novo", substituto))
+    monkeypatch.setattr(service, "emitir_access_token", lambda *_a, **_k: "access-novo")
+
+    resposta = service.renovar(db, "refresh-antigo")
+
+    assert resposta == {
+        "access_token": "access-novo", "refresh_token": "refresh-novo",
+        "token_type": "Bearer", "expires_in": 1500,
+    }
+    assert registro.revogado_em is not None
+    assert registro.substituido_por_id == substituto.id
+    assert db.commits == 1
+
+
+@pytest.mark.parametrize(
+    "registro,esperado",
+    [
+        (lambda agora: SimpleNamespace(revogado_em=agora, expira_em=agora + timedelta(minutes=1)), "revogada"),
+        (lambda agora: SimpleNamespace(revogado_em=None, expira_em=agora - timedelta(seconds=1)), "expirado"),
+    ],
+)
+def test_renovar_recusa_refresh_revogado_ou_expirado(monkeypatch, registro, esperado):
+    conta_id, sessao_id = uuid4(), uuid4()
+    agora = datetime.now(timezone.utc)
+    token = registro(agora)
+    token.id, token.sessao_id, token.conta_id = uuid4(), sessao_id, conta_id
+    token.sso_sessao_id, token.client_id, token.audiencia = None, "app", "api"
+    db = FakeDB()
+    db.resultados_scalar = [sessao_id, conta_id, None, uuid4(), token]
+    monkeypatch.setattr(service.RepositorioCredenciais, "buscar_por_conta_id", lambda *_a, **_k: object())
+
+    with pytest.raises(HTTPException) as erro:
+        service.renovar(db, "refresh-antigo")
+
+    assert erro.value.status_code == 401
+    assert esperado in erro.value.detail
+    assert db.commits == (1 if esperado == "expirado" else 1)
+
+
+def test_renovar_revoga_familia_quando_sso_ausente_ou_revogado(monkeypatch):
+    conta_id, sessao_id, sso_id = uuid4(), uuid4(), uuid4()
+    sso = SimpleNamespace(revogado_em=datetime.now(timezone.utc), expira_em=datetime.now(timezone.utc) + timedelta(hours=1))
+    db = FakeDB()
+    db.resultados_scalar = [sessao_id, conta_id, sso_id, sso, uuid4()]
+    monkeypatch.setattr(service.RepositorioCredenciais, "buscar_por_conta_id", lambda *_a, **_k: object())
+
+    with pytest.raises(HTTPException, match="Sessão SSO revogada ou expirada"):
+        service.renovar(db, "refresh-antigo")
+
+    assert db.commits == 1
+
+
+def test_renovar_revoga_familia_quando_perfil_perde_elegibilidade(monkeypatch):
+    conta_id, sessao_id = uuid4(), uuid4()
+    registro = SimpleNamespace(
+        id=uuid4(), sessao_id=sessao_id, conta_id=conta_id, sso_sessao_id=None,
+        revogado_em=None, expira_em=datetime.now(timezone.utc) + timedelta(minutes=1),
+    )
+    db = FakeDB()
+    db.resultados_scalar = [sessao_id, conta_id, None, uuid4(), registro]
+    monkeypatch.setattr(service.RepositorioCredenciais, "buscar_por_conta_id", lambda *_a, **_k: object())
+
+    def conta_inativa(_conta):
+        raise HTTPException(403, "Conta não está ativa")
+
+    monkeypatch.setattr(service, "obter_status_e_papel", conta_inativa)
+    with pytest.raises(HTTPException) as erro:
+        service.renovar(db, "refresh-antigo")
+    assert erro.value.status_code == 403
+    assert db.commits == 1
+
+
+def test_renovar_rejeita_credencial_ausente_ou_familia_sem_ancora(monkeypatch):
+    conta_id, sessao_id = uuid4(), uuid4()
+    db = FakeDB()
+    db.resultados_scalar = [sessao_id, conta_id]
+    monkeypatch.setattr(service.RepositorioCredenciais, "buscar_por_conta_id", lambda *_a, **_k: None)
+    with pytest.raises(HTTPException, match="Refresh token inválido"):
+        service.renovar(db, "refresh")
+
+    db = FakeDB()
+    db.resultados_scalar = [sessao_id, conta_id, None, None]
+    monkeypatch.setattr(service.RepositorioCredenciais, "buscar_por_conta_id", lambda *_a, **_k: object())
+    with pytest.raises(HTTPException, match="Refresh token inválido"):
+        service.renovar(db, "refresh")
+
+
+def test_autorizar_sso_emite_codigo_novo_para_sessao_valida(monkeypatch):
+    conta_id, sessao_id = uuid4(), uuid4()
+    agora = datetime.now(timezone.utc)
+    sessao = SimpleNamespace(
+        id=sessao_id, conta_id=conta_id, revogado_em=None,
+        expira_em=agora + timedelta(hours=1), ultimo_uso_em=None,
+    )
+    db = FakeDB()
+    db.resultados_scalar = [sessao, sessao]
+    monkeypatch.setattr(service, "Settings", lambda: SimpleNamespace(
+        OAUTH_CLIENT_ID="app", oauth_redirect_uris_permitidos={"https://app.test/callback"}
+    ))
+    monkeypatch.setattr(service.RepositorioCredenciais, "buscar_por_conta_id", lambda *_a, **_k: object())
+    monkeypatch.setattr(service, "obter_status_e_papel", lambda *_: ("ATIVO", "CLIENTE"))
+
+    codigo = service.autorizar_sso(
+        db, "cookie-sso", "app", "https://app.test/callback", "a" * 43
+    )
+
+    assert codigo
+    assert sessao.ultimo_uso_em is not None
+    assert isinstance(db.adicionados[0], CodigoAutorizacao)
+    assert db.adicionados[0].sso_sessao_id == sessao_id
+    assert db.commits == 1
+
+
+@pytest.mark.parametrize("token", ["", "x" * 513])
+def test_autorizar_sso_ignora_token_vazio_ou_longo(monkeypatch, token):
+    monkeypatch.setattr(service, "Settings", lambda: SimpleNamespace(
+        OAUTH_CLIENT_ID="app", oauth_redirect_uris_permitidos={"https://app.test/callback"}
+    ))
+    assert service.autorizar_sso(
+        FakeDB(), token, "app", "https://app.test/callback", "a" * 43
+    ) is None
+
+
+def test_autorizar_sso_recusa_sessao_desconhecida_credencial_ausente_ou_revogada(monkeypatch):
+    monkeypatch.setattr(service, "Settings", lambda: SimpleNamespace(
+        OAUTH_CLIENT_ID="app", oauth_redirect_uris_permitidos={"https://app.test/callback"}
+    ))
+    db = FakeDB()
+    db.resultados_scalar = [None]
+    assert service.autorizar_sso(db, "cookie", "app", "https://app.test/callback", "a" * 43) is None
+
+    sessao = SimpleNamespace(id=uuid4(), conta_id=uuid4(), revogado_em=None)
+    db = FakeDB()
+    db.resultados_scalar = [sessao]
+    monkeypatch.setattr(service.RepositorioCredenciais, "buscar_por_conta_id", lambda *_a, **_k: None)
+    assert service.autorizar_sso(db, "cookie", "app", "https://app.test/callback", "a" * 43) is None
+
+    monkeypatch.setattr(service.RepositorioCredenciais, "buscar_por_conta_id", lambda *_a, **_k: object())
+    db = FakeDB()
+    db.resultados_scalar = [sessao, None]
+    assert service.autorizar_sso(db, "cookie", "app", "https://app.test/callback", "a" * 43) is None
+
+
+def test_autorizar_sso_expira_sessao_e_rejeita_configuracao_invalida(monkeypatch):
+    conta_id, sessao_id = uuid4(), uuid4()
+    sessao = SimpleNamespace(
+        id=sessao_id, conta_id=conta_id, revogado_em=None,
+        expira_em=datetime.now(timezone.utc) - timedelta(seconds=1),
+    )
+    monkeypatch.setattr(service, "Settings", lambda: SimpleNamespace(
+        OAUTH_CLIENT_ID="app", oauth_redirect_uris_permitidos={"https://app.test/callback"}
+    ))
+    monkeypatch.setattr(service.RepositorioCredenciais, "buscar_por_conta_id", lambda *_a, **_k: object())
+    db = FakeDB()
+    db.resultados_scalar = [sessao, sessao]
+    assert service.autorizar_sso(db, "cookie", "app", "https://app.test/callback", "a" * 43) is None
+    assert sessao.revogado_em is not None
+    assert db.commits == 1
+
+    with pytest.raises(HTTPException, match="Cliente ou endereço de retorno inválido"):
+        service.autorizar_sso(db, "cookie", "outro", "https://app.test/callback", "a" * 43)

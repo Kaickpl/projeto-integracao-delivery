@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     OAUTH_SERVICE_TOKEN_MINUTES: int = 10
     SENHA_RECUPERACAO_MINUTOS: int = 10
     SENHA_RECUPERACAO_URL: str = "http://localhost:3000/redefinir-senha"
+    EMAIL_PROVIDER: Literal["smtp", "resend", "brevo"] = "smtp"
+    RESEND_API_KEY: SecretStr = SecretStr("")
+    BREVO_API_KEY: SecretStr = SecretStr("")
+    EMAIL_REMETENTE: str = ""
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
     SMTP_SEGURANCA: Literal["starttls", "ssl", "nenhuma"] = "starttls"

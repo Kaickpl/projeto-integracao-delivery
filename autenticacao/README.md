@@ -42,12 +42,18 @@ O grant de senha (`password`) não é aceito no endpoint de tokens. No login, en
 
 O CORS do Auth atende os frontends que fazem `fetch` para os metadados OAuth, troca/renovação de tokens e logout. A navegação para `/v1/oauth/autorizar` e o formulário `/v1/oauth/entrar` não dependem de CORS. Em desenvolvimento, o `.env.example` permite as origens `localhost:3000` e `localhost:5173`; no deploy, substitua pelas origens HTTPS publicadas. Registre todos os callbacks de cada aplicativo OAuth em `OAUTH_REDIRECT_URI` e `OAUTH_REDIRECT_URIS`.
 5. Configure `SENHA_RECUPERACAO_URL` com a página `/redefinir-senha` do frontend.
-   `SENHA_RECUPERACAO_MINUTOS` vai de 1 a 120, com padrão 10. Em Compose, o
-   Mailpit recebe o SMTP local e exibe a caixa em `http://localhost:8025`. Em
-   homologação e produção, configure URL HTTPS, remetente e provedor em
+   `SENHA_RECUPERACAO_MINUTOS` vai de 1 a 120, com padrão 10. Em Compose, use
+   `EMAIL_PROVIDER=smtp`: o Mailpit recebe o SMTP local e exibe a caixa em
+   `http://localhost:8025`. No Render Free, configure `EMAIL_PROVIDER=brevo`,
+   `BREVO_API_KEY` e `EMAIL_REMETENTE` no formato `Zeppel <email-verificado>`;
+   o envio usa a API HTTPS. O remetente precisa estar cadastrado e verificado
+   no Brevo. O provedor aceita verificar o endereço individual por código; sem
+   autenticação do domínio, ele pode reescrever o remetente para cumprir regras
+   de entrega. Também é possível usar `EMAIL_PROVIDER=resend` com domínio próprio
+   verificado e `RESEND_API_KEY`. Em ambientes que permitem SMTP, configure
    `SMTP_HOST`, `SMTP_PORT`, `SMTP_SEGURANCA` (`starttls` ou `ssl`),
-   `SMTP_USUARIO` e `SMTP_SENHA`. Guarde as credenciais no ambiente.
-   Desative o rastreamento de links para essas mensagens.
+   `SMTP_USUARIO`, `SMTP_SENHA` e `SMTP_REMETENTE`. Guarde credenciais no
+   ambiente e desative o rastreamento de links para essas mensagens.
 6. Mantenha `OAUTH_CLIENT_CREDENTIALS_ENABLED=false` até Financeiro, Catálogo e RBAC aprovarem o método Basic, os nomes de `resource`/escopos, `sub` e validade. `OAUTH_SERVICE_TOKEN_MINUTES` limita os tokens de serviço a no máximo 15 minutos.
 
 `PERFIS_STATUS_SERVICE_TOKEN` autentica Auth ao consultar status em Perfis. Ele deve corresponder a `INTERNAL_SERVICE_TOKEN` de Perfis. `PERFIS_SERVICE_TOKEN` autentica Perfis ao criar credenciais em Auth e deve corresponder a `AUTENTICACAO_SERVICE_TOKEN` de Perfis. Mantenha valores distintos para cada direção.
@@ -55,9 +61,10 @@ O CORS do Auth atende os frontends que fazem `fetch` para os metadados OAuth, tr
 Ao publicar a recuperação, retire as instâncias antigas das rotas de senha,
 aplique `alembic upgrade head` e publique Auth e frontend com o contrato novo.
 A migração expira todos os tokens anteriores e mantém o histórico do limite.
-Falhas SMTP são registradas por categoria. Sem `SMTP_HOST`, o envio falha e
-a API continua retornando a confirmação genérica. Valide a entrega na caixa
-do ambiente antes de liberar a rota ao público.
+Falhas do provedor são registradas somente por categoria, sem destinatário,
+conteúdo ou credenciais. Sem as variáveis necessárias do provedor selecionado,
+o envio falha e a API continua retornando a confirmação genérica. Valide a
+entrega na caixa do ambiente antes de liberar a rota ao público.
 
 O procedimento de troca de chave está em [`docs/ROTACAO_CHAVES.md`](docs/ROTACAO_CHAVES.md).
 

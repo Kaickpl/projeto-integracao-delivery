@@ -1,263 +1,154 @@
-# 🔐 Equipe 1 — Identidade
+# Equipe 1 — Identidade
 
-Conjunto de **3 microsserviços** responsáveis pela base de identidade do sistema: autenticação, cadastro de perfis e autorização. Todos os demais serviços da turma (15 microsserviços no total) consultam esta equipe para **validar acesso**.
+Este repositório contém três serviços da plataforma de delivery, desenvolvidos em Python e FastAPI:
 
-Desenvolvido em **Python** com **FastAPI**.
+| Serviço | Responsabilidade | Porta local |
+|---|---|---:|
+| Autenticação (`autenticacao`) | Credenciais, login OAuth 2.0, emissão e revogação de tokens | 8001 |
+| Perfis (`perfis`) | Cadastro de clientes, lojas, entregadores e administradores | 8002 |
+| Autorização/RBAC (`autorizacao`) | Papéis, permissões de cada papel, decisões de autorização e permissões de serviços | 8003 |
 
----
+## Ambiente publicado e documentação das APIs
 
-## 👥 Integrantes
+Os endereços abaixo são os serviços públicos publicados no Render e o front de demonstração publicado no Cloudflare Pages. Os serviços de backend mantêm `staging` no hostname, mas estão conectados ao banco principal do Supabase; portanto, não trate esse ambiente como uma base de teste isolada. As chamadas ao Render podem demorar na primeira tentativa enquanto um serviço gratuito acorda.
 
-| Nome |
-|------|
-| Marcelo Arthur dos Santos Moura |
-| João Vitor dos Santos Marques |
-| Vinicius Gabriel Santos Bezerra |
-| Kaick José Pita de Mendonça Lopes |
+| Serviço | Aplicação publicada | Swagger UI | OpenAPI JSON | ReDoc |
+|---|---|---|---|---|
+| Front da Identidade | [front-delivery-identidade.pages.dev](https://front-delivery-identidade.pages.dev/) | — | — | — |
+| Auth | [identidade-auth-staging.onrender.com](https://identidade-auth-staging.onrender.com/) | [Swagger](https://identidade-auth-staging.onrender.com/docs) | [openapi.json](https://identidade-auth-staging.onrender.com/openapi.json) | [ReDoc](https://identidade-auth-staging.onrender.com/redoc) |
+| Perfis | [identidade-perfis-staging.onrender.com](https://identidade-perfis-staging.onrender.com/) | [Swagger](https://identidade-perfis-staging.onrender.com/docs) | [openapi.json](https://identidade-perfis-staging.onrender.com/openapi.json) | [ReDoc](https://identidade-perfis-staging.onrender.com/redoc) |
+| Autorização/RBAC | [identidade-rbac-staging.onrender.com](https://identidade-rbac-staging.onrender.com/) | [Swagger](https://identidade-rbac-staging.onrender.com/docs) | [openapi.json](https://identidade-rbac-staging.onrender.com/openapi.json) | [ReDoc](https://identidade-rbac-staging.onrender.com/redoc) |
 
----
+Endpoints de descoberta do Auth:
 
-## 🧩 Serviços
+- [JWKS](https://identidade-auth-staging.onrender.com/.well-known/jwks.json) — chaves públicas para validar a assinatura dos JWTs.
+- [Metadados OAuth](https://identidade-auth-staging.onrender.com/.well-known/oauth-authorization-server) — issuer, endpoints e grants habilitados.
 
-| Serviço | Responsabilidade | Porta (sugestão) |
-|---------|------------------|------------------|
-| **Autenticação** | Login e geração/validação de tokens JWT | `8001` |
-| **Perfis** | Cadastro (CRUD) de clientes e lojas | `8002` |
-| **Autorização** | Gestão de papéis e permissões (RBAC) | `8003` |
+As URLs do Render acima são os endereços públicos dos deploys, não links privados para o painel de administração. Para acompanhar builds, logs ou iniciar um redeploy, entre no workspace do Render e selecione o serviço correspondente. Não coloque credenciais, tokens ou variáveis secretas nesta documentação.
 
-### Papel na integração
+## Fluxos principais
 
-```
-           ┌──────────────────────┐
-           │  Serviços das demais │
-           │       equipes        │
-           └──────────┬───────────┘
-                      │  "Este token é válido?"
-                      │  "Este usuário pode fazer X?"
-                      ▼
- ┌──────────────┐  ┌──────────────┐  ┌──────────────┐
- │ Autenticação │◄─┤    Perfis    │  │ Autorização  │
- │    (JWT)     │  │(clientes/    │  │   (RBAC)     │
- │              │  │   lojas)     │  │              │
- └──────────────┘  └──────────────┘  └──────────────┘
-```
+### Cadastro e login de pessoas
 
----
+Perfis recebe os cadastros dos quatro tipos de conta. As credenciais são enviadas ao Auth, que guarda o hash da senha; o papel é associado no RBAC. Clientes começam com `PENDENTE_APROVACAO`. Contas LOJA ficam `ATIVO` após a validação matemática do CNPJ; contas ENTREGADOR ficam `ATIVO` após validar CPF, CNH (quando exigida) e documentos do veículo. A CNH é checada por formato e dígitos verificadores, sem consulta externa. LOJA e ENTREGADOR não precisam de aprovação administrativa para login. O status operacional do entregador continua começando `INATIVO`, separado do status da conta.
 
-## Arquitetura
+Perfis mantém os dados da conta e da empresa da loja. Categoria, taxa, tempos, pedido mínimo e demais dados comerciais do restaurante são definidos no Catálogo; `valor_minimo_pedido` não faz parte do cadastro nem das respostas da API de Perfis.
 
-Cada serviço segue a mesma estrutura, organizada **por domínio** (módulos):
+O login usa Authorization Code com PKCE. O usuário informa e-mail e senha na tela de login do frontend, que os envia a `POST /v1/oauth/entrar` com o desafio PKCE; a página hospedada em `GET /v1/oauth/autorizar` continua disponível para frontends sem tela própria. Depois, o aplicativo troca o código e o verificador PKCE por tokens. Antes de emitir ou renovar tokens, Auth consulta o status em Perfis e o papel no RBAC. Só contas `ATIVO` recebem tokens.
 
-```
-projeto/
-├── src/
-│   ├── core/              # Configurações globais, segurança e banco de dados
-│   │   ├── config.py      # Variáveis de ambiente (Pydantic BaseSettings)
-│   │   ├── database.py    # Conexão com o banco (SQLAlchemy / SQLModel / MongoDB)
-│   │   └── security.py    # Funções de JWT, hash de senha, etc.
-│   │
-│   ├── modules/           # Organização por domínio/recurso (ex: users, items)
-│   │   └── users/
-│   │       ├── router.py  # Endpoints específicos do FastAPI (APIRouter)
-│   │       ├── schemas.py # Validação e serialização de dados (Pydantic)
-│   │       ├── models.py  # Modelos/Tabelas do Banco de Dados (ORM)
-│   │       └── service.py # Regras de negócio do domínio
-│   │
-│   ├── api/               # Centralizador de rotas
-│   │   └── router.py      # Agrupa os routers dos módulos
-│   │
-│   └── main.py            # Inicialização da aplicação FastAPI
-│
-├── tests/                 # Testes unitários e de integração (Pytest)
-├── Dockerfile             # Configuração de container
-└── requirements.txt       # Dependências do projeto
-```
+Os access tokens de usuário são JWT assinados com RS256 e têm validade de 25 minutos. Claims importantes:
 
-### Responsabilidade de cada camada
+- `sub`: UUID `conta_id`;
+- `role`: `CLIENTE`, `LOJA`, `ENTREGADOR` ou `ADMIN`;
+- `iss`, `aud`, `iat`, `exp` e `jti`.
 
-| Camada | Arquivo | O que faz | O que **não** faz |
-|--------|---------|-----------|-------------------|
-| Rota | `router.py` | Recebe a requisição e devolve a resposta | Regra de negócio |
-| Contrato | `schemas.py` | Valida entrada e formata saída (Pydantic) | Acessar o banco |
-| Persistência | `perfil.py` | Define tabelas/coleções | Validar regras |
-| Negócio | `service.py` | Aplica as regras do domínio | Lidar com HTTP |
+O Auth publica as chaves públicas em `/.well-known/jwks.json`. Refresh tokens são rotativos e persistidos; o logout revoga a família da sessão. O RBAC oferece `POST /v1/tokens/validar` para conferir o token, a revogação e o papel atual.
 
-Fluxo de uma requisição:
+### Autorização das rotas (RBAC)
 
-```
-Requisição → router.py → schemas.py (validação) → service.py → models.py → Banco
-```
+Cada papel tem um conjunto de permissões no formato `recurso:acao` (por exemplo `perfis:alterar_status` ou `loja:operar`), mantido no RBAC. Os quatro papéis são fixos; o ADMIN pode conceder ou remover permissões de cada papel pela API do RBAC, e cada mudança fica registrada na auditoria.
 
----
+As rotas protegidas de Perfis enviam o token do usuário a `POST /v1/tokens/validar`, que devolve o papel e as permissões atuais. Perfis libera a rota quando o papel tem a permissão; nas permissões `*_proprio`, também confere se o recurso é da própria conta. Sem token: `401`; sem permissão ou recurso de outra conta: `403`; RBAC ou Auth fora: `503`. Não há cache, então uma permissão removida vale na próxima requisição.
 
-## Convenções da turma (obrigatórias)
+Continuam públicos o cadastro (`POST /clientes`, `/lojas`, `/entregadores`), a consulta de CEP e a vitrine de lojas (`GET /lojas`, `GET /lojas/{id}`, `GET /lojas/{id}/horarios`), que não devolve CNPJ, e-mail nem telefone. O cadastro de cliente aceita endereço opcional. Clientes autenticados podem consultar, editar nome/telefone/endereço e excluir a própria conta em `GET`, `PATCH` e `DELETE /clientes/{id}`. A tabela completa de permissões está em [Autorização/RBAC](autorizacao/README.md).
 
-Essas regras garantem que as APIs de todas as equipes conversem sem quebrar.
+### Tokens para serviços (Client Credentials)
 
-### 1. Idioma do código e das rotas
-Definido em reunião de alinhamento: **`[ PORTUGUÊS | INGLÊS ]`** ← *preencher após a reunião*.
-Nunca misturar idiomas (ex: um serviço envia `user_id` e outro espera `id_usuario`).
+O Auth também implementa `grant_type=client_credentials`, com segredo individual por serviço, escopos e audiência. O RBAC mantém a política de permissões; os tokens M2M não têm `role` de usuário nem refresh token. A validade padrão é 10 minutos.
 
-### 2. Padrão de resposta de erro
-Todas as APIs devolvem o mesmo formato, com o **código HTTP correto** (400, 401, 403, 404, 500...):
+O fluxo fica **desativado por padrão** (`OAUTH_CLIENT_CREDENTIALS_ENABLED=false`), mas está habilitado no staging. O cliente de teste do worker do Financeiro conseguiu emitir token e consultar `GET /v1/perfis/{id}` no Postman. Perfis valida esse token localmente por JWKS, emissor, audiência e escopo `perfis:ler`; o RBAC autoriza os escopos na emissão pelo Auth. A validade M2M é de 10 minutos e não há refresh token. Falta o Financeiro confirmar formalmente o contrato e executar a integração pelo worker real. RabbitMQ não participa da emissão nem da decisão de autorização. Consulte [Integração com o Financeiro](docs/INTEGRACAO_IDENTIDADE_FINANCEIRO.md) e [Alinhamento Client Credentials](autenticacao/docs/ALINHAMENTO_CLIENT_CREDENTIALS.md).
 
-```json
-{
-  "erro": true,
-  "mensagem": "Detalhes da falha"
-}
+## Endpoints de referência
+
+| Serviço | Endpoint | Uso |
+|---|---|---|
+| Auth | `GET /v1/oauth/autorizar` | Página de login hospedada no Auth (Authorization Code + PKCE) |
+| Auth | `POST /v1/oauth/entrar` | Recebe e-mail, senha e desafio PKCE da tela do frontend ou da página do Auth; responde `303` com `code` |
+| Auth | `POST /v1/oauth/tokens` | Troca código, renova sessão ou, se habilitado, emite token M2M |
+| Auth | `POST /v1/oauth/revogar` | Revoga uma sessão de usuário |
+| Auth | `POST /v1/senha/esqueci`, `POST /v1/senha/redefinir` | Recuperação por link de uso único enviado ao e-mail cadastrado. A redefinição revoga as sessões da conta |
+| Auth | `GET /.well-known/jwks.json` | Publica as chaves para validar assinaturas JWT |
+| Perfis | `GET /v1/perfis/{id}` | Devolve `id`, `nome` e `email` a um serviço M2M autorizado com `perfis:ler` |
+| Perfis | `POST /clientes`, `/lojas`, `/entregadores` | Cria perfil com provisionamento recuperável; exige `Idempotency-Key` UUID |
+| Perfis | `GET`, `PATCH`, `DELETE /clientes/{id}` | Consulta, edita ou exclui a própria conta; exige token e permissão do RBAC |
+| Perfis | `/admin/*`, `PATCH`/`DELETE` em `/lojas/{id}` e `/entregadores/{id}` | Exigem token de usuário com a permissão da rota |
+| RBAC | `POST /v1/tokens/validar` | Valida token de usuário, confere papel/revogação e devolve as permissões do papel |
+| RBAC | `POST /v1/autorizacao/verificar` | Responde se o usuário tem uma permissão |
+| RBAC | `/v1/permissoes`, `/v1/papeis`, `/v1/auditoria` | Gestão de permissões por papel e auditoria (exige `rbac:gerenciar`) |
+| RBAC | `POST /v1/tokens/servico/validar` | Valida token M2M e os escopos solicitados |
+
+As rotas internas de consulta de status e permissões são destinadas à comunicação entre serviços. Consulte o Swagger de cada serviço para os schemas e respostas completos.
+
+## Executar localmente
+
+Pré-requisitos: Docker e Docker Compose. O Compose principal lê um `.env` em cada serviço. Copie os exemplos e preencha os valores locais; não coloque segredos reais no Git:
+
+```powershell
+Copy-Item autenticacao/.env.example autenticacao/.env
+Copy-Item perfis/.env.example perfis/.env
+Copy-Item autorizacao/.env.example autorizacao/.env
 ```
 
-Exemplo de implementação no FastAPI (`autenticacao/src`):
+Configure os três arquivos com a mesma URL de banco apropriada ao ambiente e alinhe os tokens de serviço entre quem envia e quem recebe cada chamada. Mantenha as chaves JWT fora do repositório. Não use o banco compartilhado para testes destrutivos.
 
-```python
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+Antes de iniciar as APIs, aplique as migrações uma vez em cada serviço, usando a configuração do ambiente correspondente. Para a pilha local isolada e os comandos exatos, siga [Integração local](docs/INTEGRACAO_LOCAL.md). Não rode migrações de teste no banco compartilhado.
 
-app = FastAPI()
-
-@app.exception_handler(HTTPException)
-async def http_exception_handler(request: Request, exc: HTTPException):
-    return JSONResponse(
-        status_code=exc.status_code,
-        content={"erro": True, "mensagem": exc.detail},
-    )
-
-@app.exception_handler(RequestValidationError)
-async def validation_exception_handler(request: Request, exc: RequestValidationError):
-    return JSONResponse(
-        status_code=400,
-        content={"erro": True, "mensagem": "Dados inválidos na requisição"},
-    )
+```powershell
+docker compose run --rm autenticacao alembic upgrade head
+docker compose run --rm perfis alembic upgrade head
+docker compose run --rm autorizacao python -m alembic upgrade head
 ```
 
-### 3. Data e hora
-Exclusivamente **ISO 8601** em UTC:
+Depois, inicie os serviços:
 
-```
-✅ "2026-08-24T14:30:00Z"
-❌ "24/08/2026"
-```
-
-### 4. Valores financeiros
-Sempre **inteiros em centavos** — nunca ponto flutuante:
-
-```
-R$ 25,90  →  2590
-```
-
----
-
-## Como executar
-
-### Pré-requisitos
-- [Docker](https://www.docker.com/) e Docker Compose
-
-Nenhuma outra dependência precisa ser instalada localmente.
-
-### Subindo os serviços
-
-Copie o `.env.example` de cada serviço para `.env` e preencha os valores:
-
-   ```bash
-   cp autenticacao/.env.example autenticacao/.env
-   cp perfis/.env.example perfis/.env
-   cp autorizacao/.env.example autorizacao/.env
-   ```
-
-```bash
+```powershell
 docker compose up --build
 ```
 
-### Documentação (Swagger / OpenAPI)
+As rotas `/admin/*` de Perfis exigem um ADMIN autenticado. Com os três serviços no ar, crie o primeiro ADMIN uma única vez; a senha é pedida no terminal:
 
-Com os serviços rodando, acesse:
-
-| Serviço | Swagger | ReDoc |
-|---------|---------|-------|
-| Autenticação | http://localhost:8001/docs | http://localhost:8001/redoc |
-| Perfis | http://localhost:8002/docs | http://localhost:8002/redoc |
-| Autorização | http://localhost:8003/docs | http://localhost:8003/redoc |
-
-Todos os contratos devem estar documentados com `response_model`, exemplos e códigos de status, para que outras equipes consigam trabalhar com **mocks** antes da API real ficar pronta.
-
-### Comandos úteis (docker)
-
-```bash
-docker compose up -d              # sobe em segundo plano
-docker compose logs -f perfis     # acompanha os logs de um serviço
-docker compose down               # derruba tudo
+```powershell
+docker compose run --rm perfis python -m src.criar_admin_inicial --nome "Nome do Admin" --email admin@exemplo.com --cpf SEU_CPF --telefone 81999990000 --data-nascimento 1990-01-31
 ```
 
-### Rodando sem Docker (desenvolvimento)
+Os demais administradores são criados por `POST /admin/admins`, com o token desse ADMIN.
 
-```bash
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-uvicorn src.main:app --reload
-```
+Swagger/OpenAPI:
 
----
+- Auth: <http://localhost:8001/docs>
+- Perfis: <http://localhost:8002/docs>
+- Autorização/RBAC: <http://localhost:8003/docs>
 
-## Variáveis de ambiente
-
-Crie um arquivo `.env` na raiz de cada serviço (nunca versionar):
-
-```env
-DATABASE_URL=postgresql://usuario:senha@db:5432/identidade
-JWT_SECRET_KEY=troque-esta-chave
-JWT_ALGORITHM=HS256
-JWT_EXPIRE_MINUTES=60
-```
-
----
+As migrações são uma etapa controlada e não são executadas automaticamente ao iniciar as instâncias.
 
 ## Testes
 
-Exigência da disciplina: **cobertura mínima de 75%** (testes unitários e de integração com Pytest).
+Para os testes unitários do Auth, a partir da pasta `autenticacao`:
 
-```bash
-pytest --cov=src --cov-report=term-missing --cov-fail-under=75
+```powershell
+python -m pip install -r requirements.txt
+python -m pip install pytest pytest-cov
+python -m pytest -q --cov=src --cov-report=term-missing --cov-fail-under=75
 ```
 
-Dentro do container:
+Os testes de integração entre Auth, Perfis e RBAC usam um PostgreSQL local descartável. Siga [Integração local](docs/INTEGRACAO_LOCAL.md); não aponte essa composição para o Supabase compartilhado.
 
-```bash
-docker compose exec autenticacao pytest --cov=src --cov-fail-under=75
-```
+A meta do projeto é 80% de cobertura agregada, com mínimo de 75% por serviço conforme os requisitos. A cobertura agregada e sua execução automática em CI ainda precisam ser confirmadas/configuradas.
 
----
- 
-## Tecnologias
- 
-- **Python** 3.12+
-- **FastAPI** `0.142.2` — framework web
-- **Starlette** `1.7.0` — base ASGI do FastAPI (rotas, requisições e respostas)
-- **Pydantic** `2.13.5` — validação e serialização de dados
-- **Uvicorn** `0.54.0` — servidor ASGI que executa a aplicação
-- **OpenTelemetry API** `1.45.0` — instrumentação para rastreamento e observabilidade
-- **Docker / Docker Compose** — conteinerização
-### Dependências (`requirements.txt`)
- 
-```txt
-annotated-doc==0.0.5
-annotated-types==0.8.0
-anyio==4.15.1
-click==8.5.0
-fastapi==0.142.2
-h11==0.16.0
-idna==3.20
-opentelemetry-api==1.45.0
-pydantic==2.13.5
-pydantic_core==2.46.5
-starlette==1.7.0
-typing-inspection==0.4.4
-typing_extensions==4.16.0
-uvicorn==0.54.0
-```
- 
-> As bibliotecas `anyio`, `h11`, `idna`, `click`, `annotated-types`, `pydantic_core`, `typing-inspection` e `typing_extensions` são dependências internas do FastAPI, Pydantic e Uvicorn — não são usadas diretamente no código.
- 
----
+## Documentação por serviço
+
+- [Auth: configuração, migrações e testes](autenticacao/README.md)
+- [Contrato OAuth e tokens](autenticacao/docs/CONTRATO_OAUTH.md)
+- [Rotação das chaves JWT](autenticacao/docs/ROTACAO_CHAVES.md)
+- [Código e Swagger de Perfis](perfis/src/api/router.py)
+- [Autorização/RBAC](autorizacao/README.md)
+- [Integração local dos três serviços](docs/INTEGRACAO_LOCAL.md)
+- [Guia de integração com o Financeiro](docs/INTEGRACAO_IDENTIDADE_FINANCEIRO.md)
+- [Guia de integração com o Catálogo](docs/INTEGRACAO_IDENTIDADE_CATALOGO.md)
+
+## Pendências conhecidas
+
+- Fazer a suspensão de conta valer na hora: a introspecção do Auth não confere o status, então uma conta suspensa mantém acesso até o access token expirar (até 25 minutos).
+- Catálogo: confirmar o uso de `sub` UUID e `role=LOJA`, escolher/aceitar a validação online pelo RBAC, informar a origem do Front e o callback OAuth, e realizar um teste integrado com a API do Catálogo.
+- Financeiro: confirmar formalmente audiência, escopo `perfis:ler`, campos `id`/`nome`/`email` e validação local por JWKS; testar pelo worker real. O segredo do cliente deve ser rotacionado antes de ser entregue por canal privado, pois apareceu em capturas de tela durante o teste.
+- Confirmar o valor efetivo de `JWT_AUDIENCE` no staging antes de compartilhar o contrato de tokens de usuário; o padrão no código é `delivery-api`.

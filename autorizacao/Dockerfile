@@ -13,5 +13,5 @@ COPY . .
 RUN useradd -m appuser && chown -R appuser /code
 USER appuser
 
-EXPOSE 8003
-CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8003"]
+EXPOSE 10000
+CMD ["sh", "-c", "uvicorn src.main:app --host 0.0.0.0 --port ${PORT:-10000}"]

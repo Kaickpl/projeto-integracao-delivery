@@ -11,8 +11,12 @@ venv/
 __pycache__/
 *.pyc
 .pytest_cache/
+.coverage
 
 # IDE
 .idea/
 *.iml
 .vscode/
+
+# Chaves JWT locais
+autenticacao/keys/

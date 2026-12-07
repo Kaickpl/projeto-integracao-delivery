@@ -1,0 +1,200 @@
+# Pilha local descartável. Não usa os arquivos .env nem o Supabase da turma.
+name: integracao-local-teste
+
+x-recuperacao-senha: &recuperacao-senha
+  SENHA_RECUPERACAO_URL: http://localhost:3000/redefinir-senha
+  SMTP_HOST: mailpit
+  SMTP_PORT: "1025"
+  SMTP_SEGURANCA: nenhuma
+  SMTP_REMETENTE: nao-responda@example.com
+
+services:
+  mailpit:
+    image: axllent/mailpit:v1.34
+    ports:
+      - "127.0.0.1:18025:8025"
+
+  preparar_chave_teste:
+    build: ./autenticacao
+    working_dir: /code
+    user: "0:0"
+    command: sh -c "python tests/preparar_chave_integracao.py && chmod -R a+rX /tmp/chaves-jwt"
+    environment:
+      JWT_PRIVATE_KEY_PATH: /tmp/chaves-jwt/chave-privada.pem
+    volumes:
+      - chaves_jwt_teste:/tmp/chaves-jwt
+
+  banco_integracao:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: delivery_teste
+      POSTGRES_USER: integracao_teste
+      POSTGRES_PASSWORD: integracao_teste_local
+    ports:
+      - "55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U integracao_teste -d delivery_teste"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  preparar_cliente_m2m:
+    build: ./autenticacao
+    working_dir: /code
+    command: python -m tests.fixture_client_credentials
+    environment:
+      DATABASE_URL: postgresql+psycopg://integracao_teste:integracao_teste_local@banco_integracao:5432/delivery_teste
+      FIXTURE_ACTION: preparar
+      FIXTURE_CLIENT_ID: teste-worker-financeiro
+      FIXTURE_CLIENT_SECRET: segredo-m2m-apenas-teste-local
+      FIXTURE_AUDIENCE: https://financeiro.example.test
+      FIXTURE_SCOPE: pagamentos:ler
+    depends_on:
+      banco_integracao:
+        condition: service_healthy
+
+  preparar_cliente_m2m_perfis:
+    build: ./autenticacao
+    working_dir: /code
+    command: python -m tests.fixture_client_credentials
+    environment:
+      DATABASE_URL: postgresql+psycopg://integracao_teste:integracao_teste_local@banco_integracao:5432/delivery_teste
+      FIXTURE_ACTION: preparar
+      FIXTURE_CLIENT_ID: worker-notificacoes-financeiro
+      FIXTURE_CLIENT_SECRET: segredo-perfis-apenas-teste-local
+      FIXTURE_AUDIENCE: http://perfis:8002
+      FIXTURE_SCOPE: perfis:ler
+    depends_on:
+      banco_integracao:
+        condition: service_healthy
+
+  # Cria o primeiro ADMIN depois que Auth, Perfis e RBAC estiverem no ar.
+  preparar_admin_inicial:
+    build: ./perfis
+    working_dir: /code
+    command: >-
+      python -m src.criar_admin_inicial
+      --nome "Admin de integração" --email admin-integracao@example.com
+      --cpf 52998224725 --telefone 81999990000 --data-nascimento 1990-01-31
+    environment:
+      DATABASE_URL: postgresql+psycopg://integracao_teste:integracao_teste_local@banco_integracao:5432/delivery_teste
+      AUTENTICACAO_URL: http://autenticacao:8001
+      AUTENTICACAO_SERVICE_TOKEN: teste-perfis-auth
+      AUTORIZACAO_URL: http://autorizacao:8003
+      AUTORIZACAO_SERVICE_TOKEN: teste-perfis-rbac
+      ADMIN_INICIAL_SENHA: Admin-integracao-2026
+    depends_on:
+      banco_integracao:
+        condition: service_healthy
+
+  autenticacao:
+    build: ./autenticacao
+    working_dir: /code
+    command: sh -c "python tests/preparar_chave_integracao.py && uvicorn src.main:app --host 0.0.0.0 --port 8001"
+    ports:
+      - "18001:8001"
+    environment:
+      <<: *recuperacao-senha
+      DATABASE_URL: postgresql+psycopg://integracao_teste:integracao_teste_local@banco_integracao:5432/delivery_teste
+      JWT_PRIVATE_KEY_PATH: /tmp/chaves-jwt/chave-privada.pem
+      JWT_OLD_PUBLIC_KEYS_DIR: /tmp/chaves-jwt/anteriores
+      JWT_KEY_ID: chave-integracao-local
+      JWT_ISSUER: http://127.0.0.1:18001
+      JWT_ACCESS_TOKEN_MINUTES: "25"
+      JWT_AUDIENCE: delivery-api
+      OAUTH_CLIENT_CREDENTIALS_ENABLED: "true"
+      OAUTH_SERVICE_TOKEN_MINUTES: "10"
+      OAUTH_CLIENT_ID: delivery-app
+      OAUTH_REDIRECT_URI: http://localhost:3000/oauth/callback
+      PERFIS_URL: http://perfis:8002
+      PERFIS_STATUS_SERVICE_TOKEN: teste-auth-perfis
+      PERFIS_SERVICE_TOKEN: teste-perfis-auth
+      AUTORIZACAO_URL: http://autorizacao:8003
+      AUTORIZACAO_SERVICE_TOKEN: teste-auth-rbac
+      INTEGRATION_TIMEOUT_SECONDS: "2"
+    volumes:
+      - chaves_jwt_teste:/tmp/chaves-jwt
+    depends_on:
+      mailpit:
+        condition: service_started
+      banco_integracao:
+        condition: service_healthy
+      preparar_chave_teste:
+        condition: service_completed_successfully
+
+  autenticacao_replica:
+    build: ./autenticacao
+    working_dir: /code
+    command: sh -c "python tests/preparar_chave_integracao.py && uvicorn src.main:app --host 0.0.0.0 --port 8001"
+    ports:
+      - "18004:8001"
+    environment:
+      <<: *recuperacao-senha
+      DATABASE_URL: postgresql+psycopg://integracao_teste:integracao_teste_local@banco_integracao:5432/delivery_teste
+      JWT_PRIVATE_KEY_PATH: /tmp/chaves-jwt/chave-privada.pem
+      JWT_OLD_PUBLIC_KEYS_DIR: /tmp/chaves-jwt/anteriores
+      JWT_KEY_ID: chave-integracao-local
+      JWT_ISSUER: http://127.0.0.1:18001
+      JWT_ACCESS_TOKEN_MINUTES: "25"
+      JWT_AUDIENCE: delivery-api
+      OAUTH_CLIENT_CREDENTIALS_ENABLED: "true"
+      OAUTH_SERVICE_TOKEN_MINUTES: "10"
+      OAUTH_CLIENT_ID: delivery-app
+      OAUTH_REDIRECT_URI: http://localhost:3000/oauth/callback
+      PERFIS_URL: http://perfis:8002
+      PERFIS_STATUS_SERVICE_TOKEN: teste-auth-perfis
+      PERFIS_SERVICE_TOKEN: teste-perfis-auth
+      AUTORIZACAO_URL: http://autorizacao:8003
+      AUTORIZACAO_SERVICE_TOKEN: teste-auth-rbac
+      INTEGRATION_TIMEOUT_SECONDS: "2"
+    volumes:
+      - chaves_jwt_teste:/tmp/chaves-jwt
+    depends_on:
+      mailpit:
+        condition: service_started
+      banco_integracao:
+        condition: service_healthy
+      preparar_chave_teste:
+        condition: service_completed_successfully
+
+  perfis:
+    build: ./perfis
+    working_dir: /code
+    command: uvicorn src.main:app --host 0.0.0.0 --port 8002
+    ports:
+      - "18002:8002"
+    environment:
+      DATABASE_URL: postgresql+psycopg://integracao_teste:integracao_teste_local@banco_integracao:5432/delivery_teste
+      INTERNAL_SERVICE_TOKEN: teste-auth-perfis
+      AUTENTICACAO_URL: http://autenticacao:8001
+      AUTENTICACAO_SERVICE_TOKEN: teste-perfis-auth
+      AUTORIZACAO_URL: http://autorizacao:8003
+      AUTORIZACAO_SERVICE_TOKEN: teste-perfis-rbac
+      PERFIS_OAUTH_AUDIENCE: http://perfis:8002
+      PERFIS_READ_SCOPE: perfis:ler
+      AUTHENTICACAO_ISSUER: http://127.0.0.1:18001
+      VIACEP_URL: http://127.0.0.1:9/ws
+      VIACEP_TIMEOUT: "1"
+    depends_on:
+      banco_integracao:
+        condition: service_healthy
+
+  autorizacao:
+    build: ./autorizacao
+    working_dir: /code
+    command: uvicorn src.main:app --host 0.0.0.0 --port 8003
+    ports:
+      - "18003:8003"
+    environment:
+      DATABASE_URL: postgresql+psycopg://integracao_teste:integracao_teste_local@banco_integracao:5432/delivery_teste
+      INTERNAL_SERVICE_TOKEN: teste-perfis-rbac
+      AUTHENTICACAO_SERVICE_TOKEN: teste-auth-rbac
+      AUTHENTICACAO_URL: http://autenticacao:8001
+      AUTHENTICACAO_ISSUER: http://127.0.0.1:18001
+      INTEGRATION_TIMEOUT_SECONDS: "2"
+    depends_on:
+      banco_integracao:
+        condition: service_healthy
+
+volumes:
+  chaves_jwt_teste:

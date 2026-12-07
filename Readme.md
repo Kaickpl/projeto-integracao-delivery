@@ -1,5 +1,7 @@
 # Equipe 1 — Identidade
 
+[![Testes](https://github.com/Kaickpl/projeto-integracao-delivery/actions/workflows/testes.yml/badge.svg)](https://github.com/Kaickpl/projeto-integracao-delivery/actions/workflows/testes.yml)
+
 Este repositório contém três serviços da plataforma de delivery, desenvolvidos em Python e FastAPI:
 
 | Serviço | Responsabilidade | Porta local |
@@ -7,6 +9,24 @@ Este repositório contém três serviços da plataforma de delivery, desenvolvid
 | Autenticação (`autenticacao`) | Credenciais, login OAuth 2.0, emissão e revogação de tokens | 8001 |
 | Perfis (`perfis`) | Cadastro de clientes, lojas, entregadores e administradores | 8002 |
 | Autorização/RBAC (`autorizacao`) | Papéis, permissões de cada papel, decisões de autorização e permissões de serviços | 8003 |
+
+## Ambiente publicado e documentação das APIs
+
+Os endereços abaixo são os serviços públicos publicados no Render e o front de demonstração publicado no Cloudflare Pages. Os serviços de backend mantêm `staging` no hostname, mas estão conectados ao banco principal do Supabase; portanto, não trate esse ambiente como uma base de teste isolada. As chamadas ao Render podem demorar na primeira tentativa enquanto um serviço gratuito acorda.
+
+| Serviço | Aplicação publicada | Swagger UI | OpenAPI JSON | ReDoc |
+|---|---|---|---|---|
+| Front da Identidade | [front-delivery-identidade.pages.dev](https://front-delivery-identidade.pages.dev/) | — | — | — |
+| Auth | [identidade-auth-staging.onrender.com](https://identidade-auth-staging.onrender.com/) | [Swagger](https://identidade-auth-staging.onrender.com/docs) | [openapi.json](https://identidade-auth-staging.onrender.com/openapi.json) | [ReDoc](https://identidade-auth-staging.onrender.com/redoc) |
+| Perfis | [identidade-perfis-staging.onrender.com](https://identidade-perfis-staging.onrender.com/) | [Swagger](https://identidade-perfis-staging.onrender.com/docs) | [openapi.json](https://identidade-perfis-staging.onrender.com/openapi.json) | [ReDoc](https://identidade-perfis-staging.onrender.com/redoc) |
+| Autorização/RBAC | [identidade-rbac-staging.onrender.com](https://identidade-rbac-staging.onrender.com/) | [Swagger](https://identidade-rbac-staging.onrender.com/docs) | [openapi.json](https://identidade-rbac-staging.onrender.com/openapi.json) | [ReDoc](https://identidade-rbac-staging.onrender.com/redoc) |
+
+Endpoints de descoberta do Auth:
+
+- [JWKS](https://identidade-auth-staging.onrender.com/.well-known/jwks.json) — chaves públicas para validar a assinatura dos JWTs.
+- [Metadados OAuth](https://identidade-auth-staging.onrender.com/.well-known/oauth-authorization-server) — issuer, endpoints e grants habilitados.
+
+As URLs do Render acima são os endereços públicos dos deploys, não links privados para o painel de administração. Para acompanhar builds, logs ou iniciar um redeploy, entre no workspace do Render e selecione o serviço correspondente. Não coloque credenciais, tokens ou variáveis secretas nesta documentação.
 
 ## Fluxos principais
 
@@ -105,17 +125,31 @@ As migrações são uma etapa controlada e não são executadas automaticamente 
 
 ## Testes
 
-Para os testes unitários do Auth, a partir da pasta `autenticacao`:
+Cada serviço tem sua própria suíte e deve ser testado de dentro da sua pasta (`autenticacao`, `autorizacao` ou `perfis`). Rodar dois serviços no mesmo comando mistura os pacotes `src` e `tests`.
 
 ```powershell
-python -m pip install -r requirements.txt
-python -m pip install pytest pytest-cov
+cd autorizacao
+python -m pip install -r requirements-dev.txt
 python -m pytest -q --cov=src --cov-report=term-missing --cov-fail-under=75
 ```
 
+Perfis exige `DATABASE_URL` só para carregar a configuração; os testes unitários não conectam ao banco. Use um valor fictício, por exemplo `postgresql+psycopg://teste:teste@127.0.0.1:5432/nao_conectar`. Nunca use a URL do Supabase compartilhado.
+
+Os testes `*_postgres` do Auth só rodam com `TEST_DATABASE_URL` apontando para um PostgreSQL local descartável (host `127.0.0.1`, banco com nome iniciado por `auth_teste`). Sem essa variável eles são ignorados.
+
 Os testes de integração entre Auth, Perfis e RBAC usam um PostgreSQL local descartável. Siga [Integração local](docs/INTEGRACAO_LOCAL.md); não aponte essa composição para o Supabase compartilhado.
 
-A meta do projeto é 80% de cobertura agregada, com mínimo de 75% por serviço conforme os requisitos. A cobertura agregada e sua execução automática em CI ainda precisam ser confirmadas/configuradas.
+### CI
+
+O workflow [Testes](.github/workflows/testes.yml) roda em todo push e pull request para `main` e `develop`, e também pode ser disparado manualmente na aba Actions:
+
+- testa os três serviços em paralelo com Python 3.12;
+- sobe um PostgreSQL 16 descartável para os testes `*_postgres` do Auth;
+- falha se algum serviço ficar abaixo de 75% de cobertura;
+- soma as linhas dos três serviços e falha se a cobertura agregada ficar abaixo de 80%;
+- mostra a tabela de cobertura de cada serviço e o total no resumo da execução.
+
+Os testes de integração entre serviços e o teste de navegador da recuperação de senha não rodam na CI; seguem manuais, conforme [Integração local](docs/INTEGRACAO_LOCAL.md).
 
 ## Documentação por serviço
 

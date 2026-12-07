@@ -91,4 +91,13 @@ Toda concessão ou remoção de permissão e toda associação ou remoção de p
 
 ## Testes
 
+Os testes unitários não precisam de banco nem dos outros serviços. A partir desta pasta:
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m pytest -q --cov=src --cov-report=term-missing --cov-fail-under=75
+```
+
+A mesma suíte roda na CI do repositório (workflow `Testes`).
+
 As verificações ponta a ponta estão em `autenticacao/tests/test_integracao_servicos.py`. Execute-as apenas contra a pilha de integração e banco local isolado descritos em `docs/INTEGRACAO_LOCAL.md`; nunca use o Supabase compartilhado para esses testes.

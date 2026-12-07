@@ -1,5 +1,7 @@
 # Equipe 1 — Identidade
 
+[![Testes](https://github.com/Kaickpl/projeto-integracao-delivery/actions/workflows/testes.yml/badge.svg)](https://github.com/Kaickpl/projeto-integracao-delivery/actions/workflows/testes.yml)
+
 Este repositório contém três serviços da plataforma de delivery, desenvolvidos em Python e FastAPI:
 
 | Serviço | Responsabilidade | Porta local |
@@ -123,17 +125,31 @@ As migrações são uma etapa controlada e não são executadas automaticamente 
 
 ## Testes
 
-Para os testes unitários do Auth, a partir da pasta `autenticacao`:
+Cada serviço tem sua própria suíte e deve ser testado de dentro da sua pasta (`autenticacao`, `autorizacao` ou `perfis`). Rodar dois serviços no mesmo comando mistura os pacotes `src` e `tests`.
 
 ```powershell
-python -m pip install -r requirements.txt
-python -m pip install pytest pytest-cov
+cd autorizacao
+python -m pip install -r requirements-dev.txt
 python -m pytest -q --cov=src --cov-report=term-missing --cov-fail-under=75
 ```
 
+Perfis exige `DATABASE_URL` só para carregar a configuração; os testes unitários não conectam ao banco. Use um valor fictício, por exemplo `postgresql+psycopg://teste:teste@127.0.0.1:5432/nao_conectar`. Nunca use a URL do Supabase compartilhado.
+
+Os testes `*_postgres` do Auth só rodam com `TEST_DATABASE_URL` apontando para um PostgreSQL local descartável (host `127.0.0.1`, banco com nome iniciado por `auth_teste`). Sem essa variável eles são ignorados.
+
 Os testes de integração entre Auth, Perfis e RBAC usam um PostgreSQL local descartável. Siga [Integração local](docs/INTEGRACAO_LOCAL.md); não aponte essa composição para o Supabase compartilhado.
 
-A meta do projeto é 80% de cobertura agregada, com mínimo de 75% por serviço conforme os requisitos. A cobertura agregada e sua execução automática em CI ainda precisam ser confirmadas/configuradas.
+### CI
+
+O workflow [Testes](.github/workflows/testes.yml) roda em todo push e pull request para `main` e `develop`, e também pode ser disparado manualmente na aba Actions:
+
+- testa os três serviços em paralelo com Python 3.12;
+- sobe um PostgreSQL 16 descartável para os testes `*_postgres` do Auth;
+- falha se algum serviço ficar abaixo de 75% de cobertura;
+- soma as linhas dos três serviços e falha se a cobertura agregada ficar abaixo de 80%;
+- mostra a tabela de cobertura de cada serviço e o total no resumo da execução.
+
+Os testes de integração entre serviços e o teste de navegador da recuperação de senha não rodam na CI; seguem manuais, conforme [Integração local](docs/INTEGRACAO_LOCAL.md).
 
 ## Documentação por serviço
 

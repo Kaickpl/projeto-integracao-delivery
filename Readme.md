@@ -8,6 +8,24 @@ Este repositório contém três serviços da plataforma de delivery, desenvolvid
 | Perfis (`perfis`) | Cadastro de clientes, lojas, entregadores e administradores | 8002 |
 | Autorização/RBAC (`autorizacao`) | Papéis, permissões de cada papel, decisões de autorização e permissões de serviços | 8003 |
 
+## Ambiente publicado e documentação das APIs
+
+Os endereços abaixo são os serviços públicos publicados no Render e o front de demonstração publicado no Cloudflare Pages. Os serviços de backend mantêm `staging` no hostname, mas estão conectados ao banco principal do Supabase; portanto, não trate esse ambiente como uma base de teste isolada. As chamadas ao Render podem demorar na primeira tentativa enquanto um serviço gratuito acorda.
+
+| Serviço | Aplicação publicada | Swagger UI | OpenAPI JSON | ReDoc |
+|---|---|---|---|---|
+| Front da Identidade | [front-delivery-identidade.pages.dev](https://front-delivery-identidade.pages.dev/) | — | — | — |
+| Auth | [identidade-auth-staging.onrender.com](https://identidade-auth-staging.onrender.com/) | [Swagger](https://identidade-auth-staging.onrender.com/docs) | [openapi.json](https://identidade-auth-staging.onrender.com/openapi.json) | [ReDoc](https://identidade-auth-staging.onrender.com/redoc) |
+| Perfis | [identidade-perfis-staging.onrender.com](https://identidade-perfis-staging.onrender.com/) | [Swagger](https://identidade-perfis-staging.onrender.com/docs) | [openapi.json](https://identidade-perfis-staging.onrender.com/openapi.json) | [ReDoc](https://identidade-perfis-staging.onrender.com/redoc) |
+| Autorização/RBAC | [identidade-rbac-staging.onrender.com](https://identidade-rbac-staging.onrender.com/) | [Swagger](https://identidade-rbac-staging.onrender.com/docs) | [openapi.json](https://identidade-rbac-staging.onrender.com/openapi.json) | [ReDoc](https://identidade-rbac-staging.onrender.com/redoc) |
+
+Endpoints de descoberta do Auth:
+
+- [JWKS](https://identidade-auth-staging.onrender.com/.well-known/jwks.json) — chaves públicas para validar a assinatura dos JWTs.
+- [Metadados OAuth](https://identidade-auth-staging.onrender.com/.well-known/oauth-authorization-server) — issuer, endpoints e grants habilitados.
+
+As URLs do Render acima são os endereços públicos dos deploys, não links privados para o painel de administração. Para acompanhar builds, logs ou iniciar um redeploy, entre no workspace do Render e selecione o serviço correspondente. Não coloque credenciais, tokens ou variáveis secretas nesta documentação.
+
 ## Fluxos principais
 
 ### Cadastro e login de pessoas

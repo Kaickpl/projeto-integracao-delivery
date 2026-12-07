@@ -137,6 +137,7 @@ A meta do projeto é 80% de cobertura agregada, com mínimo de 75% por serviço 
 
 ## Documentação por serviço
 
+- [Kubernetes local e réplicas](k8s/README.md)
 - [Auth: configuração, migrações e testes](autenticacao/README.md)
 - [Contrato OAuth e tokens](autenticacao/docs/CONTRATO_OAUTH.md)
 - [Rotação das chaves JWT](autenticacao/docs/ROTACAO_CHAVES.md)

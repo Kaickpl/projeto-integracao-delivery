@@ -1,0 +1,74 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrar-auth
+  namespace: zeppel-local
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migracao
+          image: zeppel-autenticacao:local
+          imagePullPolicy: Never
+          command: ["python", "-m", "alembic", "upgrade", "head"]
+          envFrom:
+            - configMapRef:
+                name: zeppel-config
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: zeppel-app-db
+                  key: DATABASE_URL
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrar-perfis
+  namespace: zeppel-local
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migracao
+          image: zeppel-perfis:local
+          imagePullPolicy: Never
+          command: ["python", "-m", "alembic", "upgrade", "head"]
+          envFrom:
+            - configMapRef:
+                name: zeppel-config
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: zeppel-app-db
+                  key: DATABASE_URL
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrar-rbac
+  namespace: zeppel-local
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migracao
+          image: zeppel-autorizacao:local
+          imagePullPolicy: Never
+          command: ["python", "-m", "alembic", "upgrade", "head"]
+          envFrom:
+            - configMapRef:
+                name: zeppel-config
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: zeppel-app-db
+                  key: DATABASE_URL

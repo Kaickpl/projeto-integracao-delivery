@@ -1,0 +1,250 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: autenticacao
+  namespace: zeppel-local
+spec:
+  type: ClusterIP
+  selector:
+    app: autenticacao
+  ports:
+    - name: http
+      port: 8001
+      targetPort: 8001
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: autenticacao
+  namespace: zeppel-local
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: autenticacao
+  template:
+    metadata:
+      labels:
+        app: autenticacao
+    spec:
+      containers:
+        - name: autenticacao
+          image: zeppel-autenticacao:local
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8001
+          envFrom:
+            - configMapRef:
+                name: zeppel-config
+          env:
+            - name: PORT
+              value: "8001"
+            - name: JWT_PRIVATE_KEY_PATH
+              value: /var/run/zeppel/jwt-private.pem
+            - name: PERFIS_STATUS_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: zeppel-integracao
+                  key: PERFIS_STATUS_SERVICE_TOKEN
+            - name: PERFIS_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: zeppel-integracao
+                  key: PERFIS_SERVICE_TOKEN
+            - name: AUTORIZACAO_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: zeppel-integracao
+                  key: AUTORIZACAO_SERVICE_TOKEN
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: zeppel-app-db
+                  key: DATABASE_URL
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 8
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: chave-jwt
+              mountPath: /var/run/zeppel
+              readOnly: true
+      volumes:
+        - name: chave-jwt
+          persistentVolumeClaim:
+            claimName: chave-jwt
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: perfis
+  namespace: zeppel-local
+spec:
+  type: ClusterIP
+  selector:
+    app: perfis
+  ports:
+    - name: http
+      port: 8002
+      targetPort: 8002
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: perfis
+  namespace: zeppel-local
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: perfis
+  template:
+    metadata:
+      labels:
+        app: perfis
+    spec:
+      containers:
+        - name: perfis
+          image: zeppel-perfis:local
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8002
+          envFrom:
+            - configMapRef:
+                name: zeppel-config
+          env:
+            - name: PORT
+              value: "8002"
+            - name: INTERNAL_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: zeppel-integracao
+                  key: PERFIS_STATUS_SERVICE_TOKEN
+            - name: AUTENTICACAO_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: zeppel-integracao
+                  key: PERFIS_SERVICE_TOKEN
+            - name: AUTORIZACAO_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: zeppel-integracao
+                  key: PERFIS_RBAC_SERVICE_TOKEN
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: zeppel-app-db
+                  key: DATABASE_URL
+          readinessProbe:
+            httpGet:
+              path: /health/db
+              port: http
+            initialDelaySeconds: 8
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health/db
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: autorizacao
+  namespace: zeppel-local
+spec:
+  type: ClusterIP
+  selector:
+    app: autorizacao
+  ports:
+    - name: http
+      port: 8003
+      targetPort: 8003
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: autorizacao
+  namespace: zeppel-local
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: autorizacao
+  template:
+    metadata:
+      labels:
+        app: autorizacao
+    spec:
+      containers:
+        - name: autorizacao
+          image: zeppel-autorizacao:local
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8003
+          envFrom:
+            - configMapRef:
+                name: zeppel-config
+          env:
+            - name: PORT
+              value: "8003"
+            - name: INTERNAL_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: zeppel-integracao
+                  key: PERFIS_RBAC_SERVICE_TOKEN
+            - name: AUTHENTICACAO_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: zeppel-integracao
+                  key: AUTORIZACAO_SERVICE_TOKEN
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: zeppel-app-db
+                  key: DATABASE_URL
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 8
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi

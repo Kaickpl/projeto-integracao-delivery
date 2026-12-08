@@ -50,7 +50,7 @@ def test_create_limpa_cnpj_e_usa_padroes(dados):
     loja = LojaCreate(**dados)
 
     assert loja.cpf_cnpj == CNPJ_VALIDO
-    assert loja.taxa_entrega == 0
+    assert "taxa_entrega" not in loja.model_dump()
     assert loja.categoria is None
     assert loja.descricao is None
     assert loja.url_imagem is None

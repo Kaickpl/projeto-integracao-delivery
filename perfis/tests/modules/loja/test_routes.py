@@ -49,7 +49,7 @@ def test_cadastrar_normaliza_cnpj_e_endereco(client, instalar, loja_payload, loj
     assert dados.endereco.uf == "PE"
     # Opcionais ficam com o padrão.
     assert dados.categoria is None
-    assert dados.taxa_entrega == 0
+    assert "taxa_entrega" not in dados.model_dump()
 
 
 def test_cadastrar_nao_exige_token(app, client, instalar, loja_payload, loja_create_payload):
@@ -77,7 +77,6 @@ def test_cadastrar_exige_idempotency_key_uuid(client, instalar, loja_create_payl
         ({"url_imagem": "imagem.png"}, "url_imagem: URL inválida"),
         ({"tempo_estimado_min": 50, "tempo_estimado_max": 30}, MENSAGEM_TEMPO_ESTIMADO),
         ({"tempo_estimado_min": 0}, "tempo_estimado_min: "),
-        ({"taxa_entrega": -1}, "taxa_entrega: "),
         ({"categoria": "SORVETERIA"}, "categoria: "),
         ({"razao_social": "Z"}, "razao_social: "),
         ({"descricao": "x" * 501}, "descricao: "),
@@ -91,7 +90,6 @@ def test_cadastrar_exige_idempotency_key_uuid(client, instalar, loja_create_payl
         "url-sem-esquema",
         "tempo-max-menor-que-min",
         "tempo-zero",
-        "taxa-negativa",
         "categoria-desconhecida",
         "razao-social-curta",
         "descricao-longa",

@@ -56,7 +56,6 @@ class LojaCreate(BaseModel):
     url_imagem: str | None = Field(default=None, max_length=500)
     # Opcional no cadastro da conta; o Catálogo define a categoria do restaurante.
     categoria: CategoriaLoja | None = None
-    taxa_entrega: int = Field(default=0, ge=0, description="Em centavos (R$ 5,90 -> 590)")
     tempo_estimado_min: int | None = Field(default=None, gt=0, description="Em minutos")
     tempo_estimado_max: int | None = Field(default=None, gt=0, description="Em minutos")
     endereco: EnderecoCreate

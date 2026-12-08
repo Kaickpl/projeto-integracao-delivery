@@ -36,6 +36,7 @@ def cadastrar_loja(
 ) -> Loja:
     loja = Loja(
         **dados.model_dump(exclude={"endereco", "senha"}),
+        taxa_entrega=500,
         valor_minimo_pedido=0,
         endereco=Endereco(**dados.endereco.model_dump()),
         # O CNPJ já foi validado por formato e dígitos verificadores no schema.

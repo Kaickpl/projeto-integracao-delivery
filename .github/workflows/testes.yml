@@ -1,0 +1,162 @@
+name: Testes
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Um push novo na mesma branch cancela a execução anterior, que já ficou velha.
+concurrency:
+  group: testes-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Mínimos combinados em autenticacao/docs/CONTRATO_OAUTH.md.
+  COBERTURA_MINIMA_SERVICO: 75
+  COBERTURA_MINIMA_TOTAL: 80
+
+jobs:
+  servico:
+    name: ${{ matrix.servico }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        servico: [autenticacao, autorizacao, perfis]
+
+    # PostgreSQL descartável para os testes *_postgres do Auth. Nunca use o
+    # Supabase compartilhado aqui: esses testes aplicam e revertem migrações.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: teste
+          POSTGRES_PASSWORD: teste
+          POSTGRES_DB: auth_teste
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U teste -d auth_teste"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # Só para a configuração carregar; os testes unitários não conectam.
+      DATABASE_URL: postgresql+psycopg://ci:ci@127.0.0.1:5432/nao_conectar
+      TEST_DATABASE_URL: postgresql+psycopg://teste:teste@127.0.0.1:5432/auth_teste
+
+    defaults:
+      run:
+        working-directory: ${{ matrix.servico }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          # Mesma versão dos Dockerfiles.
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ${{ matrix.servico }}/requirements*.txt
+
+      - name: Instalar dependências
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Rodar testes com cobertura
+        run: >-
+          python -m pytest -q
+          --cov=src
+          --cov-report=term-missing
+          --cov-report=json:cobertura.json
+          --cov-fail-under=${{ env.COBERTURA_MINIMA_SERVICO }}
+
+      - name: Resumo da cobertura
+        if: ${{ !cancelled() }}
+        run: |
+          # Sem relatório (ex.: erro ao importar os testes) não há o que resumir.
+          [ -f cobertura.json ] || exit 0
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          totais = json.load(open("cobertura.json"))["totals"]
+          print(f"### ${{ matrix.servico }}: {totais['percent_covered']:.1f}%")
+          print(f"{totais['covered_lines']} de {totais['num_statements']} linhas cobertas "
+                f"(mínimo por serviço: ${{ env.COBERTURA_MINIMA_SERVICO }}%)")
+          EOF
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: cobertura-${{ matrix.servico }}
+          path: ${{ matrix.servico }}/cobertura.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  cobertura-total:
+    name: cobertura total
+    needs: servico
+    # Roda mesmo se um serviço ficou abaixo do mínimo, para mostrar o total.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cobertura-*
+
+      - name: Somar os três serviços
+        run: |
+          python - <<'EOF'
+          import json
+          import os
+          import sys
+
+          servicos = ["autenticacao", "autorizacao", "perfis"]
+          minimo_servico = float(os.environ["COBERTURA_MINIMA_SERVICO"])
+          minimo_total = float(os.environ["COBERTURA_MINIMA_TOTAL"])
+
+          linhas = ["| Serviço | Linhas cobertas | Cobertura |", "|---|---:|---:|"]
+          cobertas = total = 0
+          faltando = []
+          for servico in servicos:
+              caminho = f"cobertura-{servico}/cobertura.json"
+              if not os.path.exists(caminho):
+                  faltando.append(servico)
+                  linhas.append(f"| {servico} | sem relatório | ❌ |")
+                  continue
+              totais = json.load(open(caminho))["totals"]
+              cobertas += totais["covered_lines"]
+              total += totais["num_statements"]
+              percentual = totais["percent_covered"]
+              marca = "✅" if percentual >= minimo_servico else "❌"
+              linhas.append(
+                  f"| {servico} | {totais['covered_lines']}/{totais['num_statements']} "
+                  f"| {percentual:.1f}% {marca} |"
+              )
+
+          agregado = 100 * cobertas / total if total else 0.0
+          ok = not faltando and agregado >= minimo_total
+          linhas.append(f"| **total** | **{cobertas}/{total}** | **{agregado:.1f}%** {'✅' if ok else '❌'} |")
+
+          resumo = [
+              "## Cobertura de testes",
+              "",
+              *linhas,
+              "",
+              f"Mínimo por serviço: {minimo_servico:.0f}%. Mínimo agregado: {minimo_total:.0f}%.",
+          ]
+          if faltando:
+              resumo.append(f"Sem relatório de cobertura: {', '.join(faltando)} (os testes não chegaram ao fim).")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as saida:
+              saida.write("\n".join(resumo) + "\n")
+          print("\n".join(resumo))
+
+          if not ok:
+              sys.exit(1)
+          EOF

@@ -125,7 +125,13 @@ As migrações são uma etapa controlada e não são executadas automaticamente 
 
 ## Testes
 
-Cada serviço tem sua própria suíte e deve ser testado de dentro da sua pasta (`autenticacao`, `autorizacao` ou `perfis`). Rodar dois serviços no mesmo comando mistura os pacotes `src` e `tests`.
+Cada serviço tem sua própria suíte. Para rodar as três suítes de dentro da raiz em uma única chamada, use o script, que inicia o Pytest separadamente em cada pasta para isolar os pacotes `src` e `tests`:
+
+```powershell
+.\testar-tudo.ps1
+```
+
+Para rodar somente um serviço, entre na pasta dele (`autenticacao`, `autorizacao` ou `perfis`) e execute `python -m pytest -q`.
 
 ```powershell
 cd autorizacao
